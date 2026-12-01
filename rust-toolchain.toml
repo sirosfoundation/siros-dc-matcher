@@ -17,7 +17,7 @@
 # ecosystem opens this PR monthly), run fmt, clippy and tests, rebuild
 # `make matcher`, and expect the matcher.wasm digest to change. Say so in the PR.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
 targets = ["wasm32-wasip1"]
