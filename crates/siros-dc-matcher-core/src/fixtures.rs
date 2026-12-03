@@ -1,56 +1,66 @@
 //! A canonical test wallet.
 //!
-//! Three test suites need "a wallet holding one mdoc driving licence, able to
-//! prove in ZK or not": the profile evaluator's, the FFI's, and the test
+//! Three test suites need "a wallet holding one mdoc driving licence, and
+//! one able to prove in ZK or not": the engine's, the FFI's, and the test
 //! host's, which drives the real `matcher.wasm`. Written three times they
 //! drift, and a fixture that drifts silently changes what its assertions mean
-//! — the same argument that put [`crate::evaluator::resolve`] in one place.
+//! — the same argument that put the engine's decision in one place.
 //!
 //! Behind the `test-fixtures` feature so it is a dev-time facility, not part
 //! of the shipped surface.
 
-use crate::db::{Claim, Credential, CredentialDatabase};
-use crate::profile::{Capability, MatchProfile, ZK_CAPABILITY};
+use crate::db::{
+    Capability, Claim, Credential, CredentialDatabase, MatchProfile, ZKP_REQ_CAPABILITY,
+};
+
+/// The doctype of the nym_auth attestation.
+pub const NYM_AUTH_DOCTYPE: &str = "eu.europa.ec.eudi.nym_auth.1";
 
 /// A wallet holding one ISO mdoc driving licence.
 ///
 /// Two claims, deliberately: one requested and one not, so a test asserting
 /// that only the requested claims are disclosed has something to catch.
 pub fn wallet(zk_systems: Vec<Capability>) -> CredentialDatabase {
-    let mut profile = MatchProfile::siros_default();
+    let mut profile = MatchProfile::default();
     if !zk_systems.is_empty() {
+        // The retired `zk_system` family: registered for source
+        // compatibility with the suites that model it, matched by nothing
+        // since the mdoc ZK path retired.
         profile
             .capabilities
-            .insert(ZK_CAPABILITY.to_string(), zk_systems);
+            .insert(crate::db::ZK_CAPABILITY.to_string(), zk_systems);
     }
-
-    let mut db = CredentialDatabase::new(profile);
-    db.credentials.push(Credential {
-        id: "mdl-1".into(),
-        // Stored as an ordinary mdoc. There is no such thing as a stored ZK
-        // credential — the proof is produced at presentation time.
-        format: "mso_mdoc".into(),
-        doctype: Some("org.iso.18013.5.1.mDL".into()),
-        vct: None,
-        title: "Driving Licence".into(),
-        subtitle: "Transportstyrelsen".into(),
-        icon: None,
-        claims: vec![
-            Claim {
-                path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                value: "true".into(),
-                display: "Over 18".into(),
-                display_value: Some("Yes".into()),
-            },
-            Claim {
-                path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
-                value: "Johansson".into(),
-                display: "Family name".into(),
-                display_value: None,
-            },
-        ],
-    });
-    db
+    registered(
+        CredentialDatabase::new(profile),
+        "2026-12-03",
+        Credential {
+            id: "mdl-1".into(),
+            // The registered numeric id: what the wallet's re-plan resolves
+            // a pick against (K3).
+            credential_id: Some(7),
+            instance_id: Some(7),
+            format: "mso_mdoc".into(),
+            doctype: Some("org.iso.18013.5.1.mDL".into()),
+            vct: None,
+            title: "Driving Licence".into(),
+            subtitle: "Transportstyrelsen".into(),
+            icon: None,
+            claims: vec![
+                Claim {
+                    path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
+                    value: "true".into(),
+                    display: "Over 18".into(),
+                    display_value: Some("Yes".into()),
+                },
+                Claim {
+                    path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
+                    value: "Johansson".into(),
+                    display: "Family name".into(),
+                    display_value: None,
+                },
+            ],
+        },
+    )
 }
 
 /// A Longfellow capability, optionally pinned to an attribute count.
@@ -71,21 +81,15 @@ pub fn longfellow(num_attributes: Option<&str>) -> Capability {
     }
 }
 
-/// The doctype of the nym_auth attestation.
-pub use crate::evaluator::NYM_AUTH_DOCTYPE;
-
-/// A circuit capability for `zkp_req`: the proof system, its circuit id,
-/// and optionally the functions it declares support for (comma-separated).
+/// A capability for `zkp_req`: the proof system and, for source
+/// compatibility with the registrations the SDKs wrote before the switch,
+/// the circuit id and the declared functions — parameters the systems in
+/// code now know, so the engine reads the system and the rest retires.
 pub fn circuit(system: &str, system_id: &str, functions: Option<&str>) -> Capability {
-    let mut params = std::collections::BTreeMap::from([(
-        crate::profile::SYSTEM_ID_PARAM.to_string(),
-        system_id.to_string(),
-    )]);
+    let mut params =
+        std::collections::BTreeMap::from([("system_id".to_string(), system_id.to_string())]);
     if let Some(functions) = functions {
-        params.insert(
-            crate::profile::FUNCTIONS_PARAM.to_string(),
-            functions.to_string(),
-        );
+        params.insert("functions".to_string(), functions.to_string());
     }
     Capability {
         system: system.into(),
@@ -93,32 +97,50 @@ pub fn circuit(system: &str, system_id: &str, functions: Option<&str>) -> Capabi
     }
 }
 
-/// A wallet holding one nym_auth mdoc and the given `zkp_req` circuits.
+/// A wallet holding one nym_auth mdoc and the given `zkp_req` systems.
 ///
 /// The credential does carry claims, deliberately: a `zkp_req` match must
 /// disclose none of them, and a fixture without any would not notice if it did.
-pub fn nym_wallet(circuits: Vec<Capability>) -> CredentialDatabase {
-    let mut profile = MatchProfile::siros_default();
-    if !circuits.is_empty() {
+pub fn nym_wallet(systems: Vec<Capability>) -> CredentialDatabase {
+    let mut profile = MatchProfile::default();
+    if !systems.is_empty() {
         profile
             .capabilities
-            .insert(crate::profile::ZKP_REQ_CAPABILITY.to_string(), circuits);
+            .insert(ZKP_REQ_CAPABILITY.to_string(), systems);
     }
-    let mut db = CredentialDatabase::new(profile);
-    db.credentials.push(Credential {
-        id: "nym-1".into(),
-        format: "mso_mdoc".into(),
-        doctype: Some(NYM_AUTH_DOCTYPE.into()),
-        vct: None,
-        title: "Pseudonym credential".into(),
-        subtitle: "Issuer".into(),
-        icon: None,
-        claims: vec![Claim {
-            path: vec![NYM_AUTH_DOCTYPE.into(), "birth_date".into()],
-            value: "1990-01-01".into(),
-            display: "Birth date".into(),
-            display_value: None,
-        }],
-    });
+    registered(
+        CredentialDatabase::new(profile),
+        "2026-12-03",
+        Credential {
+            id: "nym-1".into(),
+            credential_id: Some(9),
+            instance_id: Some(9),
+            format: "mso_mdoc".into(),
+            doctype: Some(NYM_AUTH_DOCTYPE.into()),
+            vct: None,
+            title: "Pseudonym credential".into(),
+            subtitle: "Issuer".into(),
+            icon: None,
+            claims: vec![Claim {
+                path: vec![NYM_AUTH_DOCTYPE.into(), "birth_date".into()],
+                value: "1990-01-01".into(),
+                display: "Birth date".into(),
+                display_value: None,
+            }],
+        },
+    )
+}
+
+/// Stamp the registration's date and add one credential.
+///
+/// The date is the proof date the engine pairs `zkp_req` options at; a
+/// wallet writes it on the device, where the clock is.
+fn registered(
+    mut db: CredentialDatabase,
+    date: &str,
+    credential: Credential,
+) -> CredentialDatabase {
+    db.registered = Some(date.to_owned());
+    db.credentials.push(credential);
     db
 }

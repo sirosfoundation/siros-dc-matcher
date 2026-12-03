@@ -10,9 +10,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::{json, Value};
-use siros_dc_matcher_core::db::CredentialDatabase;
+use siros_dc_matcher_core::db::{Capability, CredentialDatabase};
 use siros_dc_matcher_core::fixtures;
-use siros_dc_matcher_core::profile::{Capability, MatchProfile};
 use siros_dc_matcher_testhost::{run, Captured, CapturedEntry, CredentialReads, Invocation};
 
 /// The matcher's own JSON: `data` in the standard metadata object.
@@ -92,12 +91,17 @@ fn longfellow(num_attributes: &str) -> Capability {
 fn request(format: &str, meta: Value) -> Vec<u8> {
     json!({"requests": [{
         "protocol": "openid4vp-v1-unsigned",
-        "data": {"dcql_query": {"credentials": [{
-            "id": "q1",
-            "format": format,
-            "meta": meta,
-            "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]
-        }]}}
+        "data": {
+            "dcql_query": {"credentials": [{
+                "id": "q1",
+                "format": format,
+                "meta": meta,
+                "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]
+            }]},
+            "nonce": "n",
+            "response_type": "vp_token",
+            "response_mode": "dc_api",
+        }
     }]})
     .to_string()
     .into_bytes()

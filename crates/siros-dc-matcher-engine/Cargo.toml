@@ -1,0 +1,58 @@
+[package]
+name = "siros-dc-matcher-engine"
+version = "0.12.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+# The floor of the wallet core this engine links (see the workspace manifest).
+rust-version.workspace = true
+# The picker's matching engine, an application component of this repository:
+# never published. A published crate cannot depend on git sources, and the
+# wallet-core presentation layer ships from its own repository.
+publish = false
+
+[dependencies]
+siros-dc-matcher-core = { workspace = true }
+
+# The wallet core's K2 (picker) subset: matching, offers, picks. `wallet`
+# (phase 2) is off — the picker never builds a response.
+siros-presentation = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The DC API request as the picker reads it, without the `crypto` the
+# verifier-side of intake needs: the picker verifies nothing.
+siros-oid4vp = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The nym_auth catalogue and the systems in code; the stored-credential
+# half (`credential`) is the wallet's, not the picker's.
+siros-zkp-catalogues = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# Purpose lines and proof-statement rows; `credential` (cards, labels) runs
+# in the wallet when it builds the blob.
+siros-display = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The proof date of a registration.
+siros-codec = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The admission types of the projection's credentials (K2, TR5).
+siros-trust = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The DCQL query model (one source, with siros-wallet-core: the
+# [patch.crates-io] in the workspace manifest redirects this to the same
+# git rev).
+siros-dcql = { version = "0.12.0", default-features = false }
+# The instance and entry types of a projection credential.
+siros-credential = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The wallet-state ids the pick names (K3).
+siros-wallet-state = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+# The channel of a request, for the matching's request trait.
+siros-transaction-data = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3", default-features = false }
+
+serde_json.workspace = true
+thiserror.workspace = true
+# The hasher of the derived stand-in ids: the wasm host provides no
+# entropy to seed std's.
+rustc-hash.workspace = true
+
+[dev-dependencies]
+siros-dc-matcher-core = { workspace = true, features = ["test-fixtures"] }
+base64 = "0.22"
+
+[lints.clippy]
+# Nothing panics outside the tests. The whole crate links into matcher.wasm,
+# where a trap is indistinguishable from "no matching credential".
+disallowed_methods = "deny"

@@ -2,6 +2,7 @@
 //! icons, and the combinations it drops.
 
 use super::*;
+use siros_dc_matcher_core::db::MatchProfile;
 
 /// Candidates are alternatives, so each gets its own single-member set. A
 /// shared set would tell the picker they are presented together, and the user
@@ -12,6 +13,9 @@ fn each_candidate_gets_its_own_set() {
     let mut second = db.credentials[0].clone();
     second.id = "mdl-2".into();
     second.title = "Second Licence".into();
+    // Distinct wallet-state ids: one instance per batch (C5).
+    second.credential_id = Some(8);
+    second.instance_id = Some(8);
     db.credentials.push(second);
 
     let captured = invoke(
@@ -37,10 +41,13 @@ fn each_candidate_gets_its_own_set() {
     );
 }
 
-/// The chosen capability travels with the entry, so the wallet knows which
-/// proof to produce without recomputing the decision from the request.
+/// The `mso_mdoc_zk` format retired with the switch (wallet-core
+/// architecture §7): the mdoc ZK path is gone, and a request for it offers
+/// nothing — the honest outcome for a format no one asks for any more. The
+/// proof format this wallet's registrations serve is `zkp_req`, which the
+/// `zkp_req` module exercises end to end.
 #[test]
-fn the_chosen_zk_capability_is_carried_in_metadata() {
+fn the_retired_mso_mdoc_zk_format_offers_nothing() {
     let db = wallet(Some(longfellow("4")));
     let captured = invoke(
         &db,
@@ -48,20 +55,11 @@ fn the_chosen_zk_capability_is_carried_in_metadata() {
             "mso_mdoc_zk",
             json!({
                 "doctype_value": "org.iso.18013.5.1.mDL",
-                "zk_system_type": [
-                    {"id": "a", "system": "some-future-zk-system", "num_attributes": "4"},
-                    {"id": "b", "system": "longfellow-libzk-v1", "num_attributes": "4"}
-                ]
+                "zk_system_type": [{"id": "1", "system": "longfellow-libzk-v1", "num_attributes": "4"}]
             }),
         ),
     );
-
-    let entry = captured
-        .entry("siros-0", 0)
-        .expect("the ZK request should match");
-    let meta = data(entry);
-    assert_eq!(meta["capabilities"][0]["system"], "longfellow-libzk-v1");
-    assert_eq!(meta["capabilities"][0]["params"]["num_attributes"], "4");
+    assert!(captured.is_empty());
 }
 
 /// A plain request requires no capability, so none is claimed.
@@ -104,46 +102,6 @@ fn a_matching_credential_is_offered() {
         entry.fields,
         vec![("Over 18".to_string(), "Yes".to_string())]
     );
-}
-
-/// The whole point: through the real binary, a `mso_mdoc_zk` request reaches
-/// an ordinary stored mdoc — which the stock matcher will not do.
-#[test]
-fn a_zk_request_reaches_a_plain_mdoc_end_to_end() {
-    let db = wallet(Some(longfellow("4")));
-    let captured = invoke(
-        &db,
-        request(
-            "mso_mdoc_zk",
-            json!({
-                "doctype_value": "org.iso.18013.5.1.mDL",
-                "zk_system_type": [{"id": "1", "system": "longfellow-libzk-v1", "num_attributes": "4"}]
-            }),
-        ),
-    );
-
-    let entry = captured
-        .entry("siros-0", 0)
-        .expect("the ZK request should match");
-    assert_eq!(entry.credential_id, "mdl-1");
-}
-
-/// And the honesty check: a circuit this wallet does not have produces no
-/// entry, rather than one that fails after the user consents.
-#[test]
-fn a_zk_request_for_a_circuit_we_lack_offers_nothing() {
-    let db = wallet(Some(longfellow("4")));
-    let captured = invoke(
-        &db,
-        request(
-            "mso_mdoc_zk",
-            json!({
-                "doctype_value": "org.iso.18013.5.1.mDL",
-                "zk_system_type": [{"id": "1", "system": "longfellow-libzk-v1", "num_attributes": "10"}]
-            }),
-        ),
-    );
-    assert!(captured.is_empty());
 }
 
 /// Metadata carries the decision forward, so the wallet does not re-derive it
@@ -248,7 +206,7 @@ fn malformed_input_does_not_trap() {
 /// An empty wallet is the ordinary state of a fresh install, not an error.
 #[test]
 fn an_empty_wallet_offers_nothing() {
-    let db = CredentialDatabase::new(MatchProfile::siros_default());
+    let db = CredentialDatabase::new(MatchProfile::default());
     let captured = invoke(&db, request("mso_mdoc", json!({})));
     assert!(captured.is_empty());
 }
@@ -261,19 +219,27 @@ fn a_multi_credential_option_is_one_set_with_two_members() {
     let mut second = db.credentials[0].clone();
     second.id = "mdl-2".into();
     second.title = "Second Licence".into();
+    // Distinct wallet-state ids: one instance per batch (C5).
+    second.credential_id = Some(8);
+    second.instance_id = Some(8);
     db.credentials.push(second);
 
     let request = json!({"requests": [{
         "protocol": "openid4vp-v1-unsigned",
-        "data": {"dcql_query": {
-            "credentials": [
-                {"id": "q1", "format": "mso_mdoc", "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
-                 "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]},
-                {"id": "q2", "format": "mso_mdoc", "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
-                 "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]}
-            ],
-            "credential_sets": [{"options": [["q1", "q2"]]}]
-        }}
+        "data": {
+            "dcql_query": {
+                "credentials": [
+                    {"id": "q1", "format": "mso_mdoc", "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
+                     "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]},
+                    {"id": "q2", "format": "mso_mdoc", "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
+                     "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]}
+                ],
+                "credential_sets": [{"options": [["q1", "q2"]]}]
+            },
+            "nonce": "n",
+            "response_type": "vp_token",
+            "response_mode": "dc_api",
+        }
     }]})
     .to_string()
     .into_bytes();
@@ -399,6 +365,11 @@ fn dropped_combinations_are_reported_in_metadata() {
     for i in 2..=40 {
         let mut extra = db.credentials[0].clone();
         extra.id = format!("mdl-{i}");
+        // Distinct wallet-state ids: one instance per batch (C5), and the
+        // template's own id is 7.
+        let id = u64::try_from(i + 100).expect("a small number");
+        extra.credential_id = Some(id);
+        extra.instance_id = Some(id);
         db.credentials.push(extra);
     }
 

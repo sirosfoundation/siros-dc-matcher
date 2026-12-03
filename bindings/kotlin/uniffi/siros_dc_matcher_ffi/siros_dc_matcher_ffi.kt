@@ -736,8 +736,6 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
-
-
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -778,8 +776,6 @@ internal interface UniffiLib : Library {
     fun uniffi_siros_dc_matcher_ffi_fn_func_match_dc_api_request(`blob`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_siros_dc_matcher_ffi_fn_func_match_dcql(`blob`: RustBuffer.ByValue,`dcqlJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    fun uniffi_siros_dc_matcher_ffi_fn_func_match_dcql_with_context(`blob`: RustBuffer.ByValue,`dcqlJson`: RustBuffer.ByValue,`clientMetadataJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_siros_dc_matcher_ffi_fn_func_zkp_req_plan(`credentialQueryJson`: RustBuffer.ByValue,`clientMetadataJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -899,8 +895,6 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_func_match_dcql(
     ): Short
-    fun uniffi_siros_dc_matcher_ffi_checksum_func_match_dcql_with_context(
-    ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_func_zkp_req_plan(
     ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_credential(
@@ -934,16 +928,13 @@ private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
 
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: UniffiLib) {
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_match_dc_api_request() != 49337.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_match_dc_api_request() != 57601.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_match_dcql() != 1962.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_match_dcql() != 9144.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_match_dcql_with_context() != 62278.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_zkp_req_plan() != 27818.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_func_zkp_req_plan() != 37084.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_credential() != 64015.toShort()) {
@@ -952,10 +943,10 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_icon() != 3617.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zk_system() != 50234.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zk_system() != 12099.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 42284.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 62909.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 43215.toShort()) {
@@ -1034,6 +1025,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -1326,44 +1340,36 @@ public interface SirosBlobBuilderInterface {
     /**
      * Declare a ZK proof system this wallet can actually produce.
      *
-     * Without this, a `mso_mdoc_zk` request matches nothing — which is the
-     * correct outcome for a wallet that cannot produce the proof.
+     * Retired with the mdoc ZK path: a `mso_mdoc_zk` request matches
+     * nothing since the switch (the architecture retired the format; see
+     * wallet-core's `docs/wallet-core-architecture.md` §7). The method
+     * stays so a registration that calls it still builds — the entry is
+     * recorded and matched by nothing, which is the honest outcome for a
+     * format no one asks for any more.
      */
     fun `addZkSystem`(`capability`: FfiCapability)
     
     /**
-     * Register a `zkp_req` circuit this wallet can prove with.
+     * Register a `zkp_req` proof system this wallet can prove with.
      *
-     * `system` is the proof system (for example `longfellow-libzk-v1`). The
-     * params are opaque strings the matcher reads only as follows:
+     * `system` is the proof system: `longfellow-libzk-v1`, `vega-v1`, or
+     * any string naming the system's own words — the engine reads which
+     * system the registration names and the system's code (the nym_auth
+     * catalogue in the wallet core) supplies the rest: its circuits, its
+     * functions, its backends, its parameter rules (N5: systems in code).
      *
-     * - `system_id` is matched against a verifier's `system_id_values`.
-     * - `functions`, if given as a comma-separated list of function ids,
-     * limits which requested functions this circuit is offered for. A
-     * circuit that declares no `functions` is not filtered by function.
-     * - `credential_type`, if given, restricts the circuit to one credential
-     * type (an mdoc doctype or an SD-JWT VC `vct`): it is offered only for a
-     * request whose `meta.doctype_value` equals it or whose
-     * `meta.vct_values` contains it. A request whose `meta` names neither
-     * is not offered a restricted circuit. Absent means unrestricted. An
-     * empty string is a type like any other and matches nothing.
-     * - `capabilities`, if given, is the circuit catalog's `capabilities`
-     * object as a JSON string. It replaces `functions` and
-     * `credential_type`, which are then not read. The circuit is offered for
-     * a request only if the catalog's matching rule (steps 3 to 5) holds:
-     * presentation `zkp_req` and the credential's type equal the
-     * request's, every requested function is declared with params its
-     * constraints accept and within its `max`, and every `always` function
-     * was requested. A value that is not a valid capabilities object
-     * (unparseable, unknown keys, schema other than 1) is not an error
-     * here: the circuit is simply never offered. This method cannot fail,
-     * and offering a circuit on a description the matcher cannot read would
-     * be the wrong way to fail. Function ids, param names and values are
-     * opaque strings.
+     * The params the retired match profile used to read — `system_id`,
+     * `functions`, `credential_type`, `capabilities` — are no longer
+     * read: the system's code knows its circuits, so the registration
+     * keeps the parameters for an older matcher's sake and the engine
+     * reads the `system` alone. Call once per system; with none
+     * registered, `zkp_req` requests match nothing.
      *
-     * A registration without `credential_type` and `capabilities` behaves as it did in
-     * 0.8.0. Call once per circuit; with none registered, `zkp_req`
-     * requests match nothing.
+     * The blob must also carry a registration date — [`SirosBlobBuilder`]
+     * stamps it at [`SirosBlobBuilder::build`] from the device clock —
+     * because a proof's age bounds need a date and the picker host has
+     * none. A blob without one offers no `zkp_req` credential: fail
+     * closed, never a proof the wallet may not be able to make.
      */
     fun `addZkpReqSystem`(`capability`: FfiCapability)
     
@@ -1528,8 +1534,12 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
     /**
      * Declare a ZK proof system this wallet can actually produce.
      *
-     * Without this, a `mso_mdoc_zk` request matches nothing — which is the
-     * correct outcome for a wallet that cannot produce the proof.
+     * Retired with the mdoc ZK path: a `mso_mdoc_zk` request matches
+     * nothing since the switch (the architecture retired the format; see
+     * wallet-core's `docs/wallet-core-architecture.md` §7). The method
+     * stays so a registration that calls it still builds — the entry is
+     * recorded and matched by nothing, which is the honest outcome for a
+     * format no one asks for any more.
      */override fun `addZkSystem`(`capability`: FfiCapability)
         = 
     callWithPointer {
@@ -1543,38 +1553,26 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
 
     
     /**
-     * Register a `zkp_req` circuit this wallet can prove with.
+     * Register a `zkp_req` proof system this wallet can prove with.
      *
-     * `system` is the proof system (for example `longfellow-libzk-v1`). The
-     * params are opaque strings the matcher reads only as follows:
+     * `system` is the proof system: `longfellow-libzk-v1`, `vega-v1`, or
+     * any string naming the system's own words — the engine reads which
+     * system the registration names and the system's code (the nym_auth
+     * catalogue in the wallet core) supplies the rest: its circuits, its
+     * functions, its backends, its parameter rules (N5: systems in code).
      *
-     * - `system_id` is matched against a verifier's `system_id_values`.
-     * - `functions`, if given as a comma-separated list of function ids,
-     * limits which requested functions this circuit is offered for. A
-     * circuit that declares no `functions` is not filtered by function.
-     * - `credential_type`, if given, restricts the circuit to one credential
-     * type (an mdoc doctype or an SD-JWT VC `vct`): it is offered only for a
-     * request whose `meta.doctype_value` equals it or whose
-     * `meta.vct_values` contains it. A request whose `meta` names neither
-     * is not offered a restricted circuit. Absent means unrestricted. An
-     * empty string is a type like any other and matches nothing.
-     * - `capabilities`, if given, is the circuit catalog's `capabilities`
-     * object as a JSON string. It replaces `functions` and
-     * `credential_type`, which are then not read. The circuit is offered for
-     * a request only if the catalog's matching rule (steps 3 to 5) holds:
-     * presentation `zkp_req` and the credential's type equal the
-     * request's, every requested function is declared with params its
-     * constraints accept and within its `max`, and every `always` function
-     * was requested. A value that is not a valid capabilities object
-     * (unparseable, unknown keys, schema other than 1) is not an error
-     * here: the circuit is simply never offered. This method cannot fail,
-     * and offering a circuit on a description the matcher cannot read would
-     * be the wrong way to fail. Function ids, param names and values are
-     * opaque strings.
+     * The params the retired match profile used to read — `system_id`,
+     * `functions`, `credential_type`, `capabilities` — are no longer
+     * read: the system's code knows its circuits, so the registration
+     * keeps the parameters for an older matcher's sake and the engine
+     * reads the `system` alone. Call once per system; with none
+     * registered, `zkp_req` requests match nothing.
      *
-     * A registration without `credential_type` and `capabilities` behaves as it did in
-     * 0.8.0. Call once per circuit; with none registered, `zkp_req`
-     * requests match nothing.
+     * The blob must also carry a registration date — [`SirosBlobBuilder`]
+     * stamps it at [`SirosBlobBuilder::build`] from the device clock —
+     * because a proof's age bounds need a date and the picker host has
+     * none. A blob without one offers no `zkp_req` credential: fail
+     * closed, never a proof the wallet may not be able to make.
      */override fun `addZkpReqSystem`(`capability`: FfiCapability)
         = 
     callWithPointer {
@@ -1788,8 +1786,8 @@ data class FfiCombination (
      * §6.2 allows a string, an integer or an object. A string arrives
      * unchanged; anything else is compact JSON, because a purpose exists to
      * be shown to a user and dropping the ones that are not strings would
-     * leave the wallet unable to say why for exactly the verifiers that were
-     * most specific about it.
+     * leave the wallet unable to say why for exactly the verifiers that
+     * were most specific about it.
      *
      * Empty when the verifier gave no reason — including every request with
      * no `credential_sets` at all.
@@ -1862,6 +1860,21 @@ data class FfiCredential (
      */
     var `iconId`: kotlin.String?, 
     /**
+     * The wallet-state `credentialId`, when the wallet knows it: what the
+     * picker's `pick` payload names, and what the wallet's re-plan
+     * resolves the pick against (K3).
+     *
+     * `None` keeps the old behaviour — the wallet reads the opaque `id`
+     * — but the pick of such a credential does not round-trip, so an SDK
+     * on the K3 path registers the real ids.
+     */
+    var `credentialId`: kotlin.ULong?, 
+    /**
+     * The wallet-state `instanceId`, when the wallet knows it; see
+     * [`FfiCredential::credential_id`].
+     */
+    var `instanceId`: kotlin.ULong?, 
+    /**
      * Claims available for matching and display.
      */
     var `claims`: List<FfiClaim>
@@ -1883,6 +1896,8 @@ public object FfiConverterTypeFfiCredential: FfiConverterRustBuffer<FfiCredentia
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalULong.read(buf),
             FfiConverterSequenceTypeFfiClaim.read(buf),
         )
     }
@@ -1895,6 +1910,8 @@ public object FfiConverterTypeFfiCredential: FfiConverterRustBuffer<FfiCredentia
             FfiConverterString.allocationSize(value.`title`) +
             FfiConverterString.allocationSize(value.`subtitle`) +
             FfiConverterOptionalString.allocationSize(value.`iconId`) +
+            FfiConverterOptionalULong.allocationSize(value.`credentialId`) +
+            FfiConverterOptionalULong.allocationSize(value.`instanceId`) +
             FfiConverterSequenceTypeFfiClaim.allocationSize(value.`claims`)
     )
 
@@ -1906,6 +1923,8 @@ public object FfiConverterTypeFfiCredential: FfiConverterRustBuffer<FfiCredentia
             FfiConverterString.write(value.`title`, buf)
             FfiConverterString.write(value.`subtitle`, buf)
             FfiConverterOptionalString.write(value.`iconId`, buf)
+            FfiConverterOptionalULong.write(value.`credentialId`, buf)
+            FfiConverterOptionalULong.write(value.`instanceId`, buf)
             FfiConverterSequenceTypeFfiClaim.write(value.`claims`, buf)
     }
 }
@@ -2007,29 +2026,30 @@ data class FfiMatchedCredential (
     /**
      * The capability chosen to satisfy this query, if its format needed one.
      *
-     * Returned rather than left to the caller because the engine has already
-     * decided. Working it out again means parsing the request a second time,
-     * in a second implementation, and possibly reaching a different answer.
+     * For a `zkp_req` match: the system in code that will produce the
+     * proof, its parameters retired with the match profile (the system's
+     * code knows its circuits and functions). Empty for every other
+     * format.
      */
     var `capabilities`: List<FfiCapability>, 
     /**
-     * `meta` entries the wallet needs at presentation time but which do not
-     * affect matching — `ppid_context` above all, which both SDKs read today.
+     * `meta` entries the wallet needs at presentation time but which do
+     * not affect matching — `ppid_context` above all, which both SDKs
+     * read today.
      *
-     * A pseudonym context changes what is produced, not which credential can
-     * produce it, so it is carried rather than matched on.
+     * A pseudonym context changes what is produced, not which credential
+     * can produce it, so it is carried rather than matched on.
      */
     var `meta`: Map<kotlin.String, kotlin.String>, 
     /**
-     * For a `zkp_req` query: a JSON object `{"circuit": {...}, "plan":
-     * {...}}` holding the circuit this wallet chose (its registered
-     * capability: `system` and string `params`) and the request as the
-     * matcher normalised it. `None` for every other format.
+     * For a `zkp_req` query: a JSON object naming the system in code
+     * (`system`, its stable identifier), the proof `backend` it pairs
+     * with, and the `option` chosen. `None` for every other format.
      *
-     * JSON strings, not records, so the planner's shape can follow the
-     * rulebook without a binding regeneration each time. The plan's `raw`
-     * member is the verifier's request as sent and is **not authenticated**
-     * here. A `zkp_req` match has an empty `claims`.
+     * The plan JSON the retired evaluator carried is gone with it: the
+     * wallet re-plans from its own intake and resolves the entry's
+     * `pick` payload against it (`Planned::picked` in the wallet
+     * core). What this carries is the choice, for observability.
      */
     var `zkpReq`: kotlin.String?
 ) {
@@ -2443,6 +2463,38 @@ public object FfiConverterTypeZkpReqPlanError : FfiConverterRustBuffer<ZkpReqPla
 /**
  * @suppress
  */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -2710,12 +2762,11 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
          * is a list because one call can offer the same request under several
          * protocols.
          *
-         * The first entry wins that the profile answers *and* that yields a query —
-         * not simply the first the profile lists. ISO 18013-7 carries a CBOR
-         * DeviceRequest rather than DCQL, so an entry naming it is skipped even
-         * though the profile may name it, and a later entry the wallet can actually
-         * read is used instead. Declining rather than failing is what makes the
-         * verifier's protocol negotiation work.
+         * The first entry wins that names a protocol the engine reads *and* whose
+         * data reads — not simply the first in the list. An unreadable entry is
+         * skipped, so a later one the wallet can actually read is used instead:
+         * declining rather than failing is what makes the verifier's protocol
+         * negotiation work.
          *
          * # Errors
          *
@@ -2737,7 +2788,10 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
          *
          * The wallet's own presentation flow receives a DCQL query directly rather
          * than a DC API envelope, so it has no protocol to select and none to fail
-         * on.
+         * on. A `zkp_req` query answers nothing here: the nym policy reads the
+         * request envelope — whether it is signed, its response mode — which a bare
+         * query does not carry; the plan's structural checks remain one
+         * `zkp_req_plan` call away.
          *
          * # Errors
          *
@@ -2755,30 +2809,6 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
     
 
         /**
-         * Match a bare DCQL query, with the request's `client_metadata`.
-         *
-         * What [`match_dcql`] does, for a caller that also has the verifier's
-         * `client_metadata` (as JSON). A `zkp_req` query is matched against the
-         * circuit lists in its `vp_formats_supported`; with `None` those are absent
-         * and impose no constraint. A `zkp_req` query with `claims` as an object
-         * (the rulebook example shape) is accepted here although it is not DCQL.
-         *
-         * # Errors
-         *
-         * See the match error type — `MatchError` in Rust and Swift,
-         * `MatchException` in Kotlin.
-         */
-    @Throws(MatchException::class) fun `matchDcqlWithContext`(`blob`: kotlin.ByteArray, `dcqlJson`: kotlin.String, `clientMetadataJson`: kotlin.String?): FfiMatchOutcome {
-            return FfiConverterTypeFfiMatchOutcome.lift(
-    uniffiRustCallWithError(MatchException) { _status ->
-    UniffiLib.INSTANCE.uniffi_siros_dc_matcher_ffi_fn_func_match_dcql_with_context(
-        FfiConverterByteArray.lower(`blob`),FfiConverterString.lower(`dcqlJson`),FfiConverterOptionalString.lower(`clientMetadataJson`),_status)
-}
-    )
-    }
-    
-
-        /**
          * Plan a `zkp_req` credential query, without a blob.
          *
          * `credential_query_json` is one Credential Query object (an element of
@@ -2786,31 +2816,10 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
          * shape: `req` beside `meta`, or `claims: {"_req": [...]}`.
          * `client_metadata_json` is the request's `client_metadata`, if it has one.
          *
-         * This is the function the matcher itself calls (`zkp_req::plan` in the
-         * core crate), so the plan a wallet reads here is the plan matching used. It
-         * judges structure only; whether the request can be served is the wallet's.
-         *
-         * # The plan JSON
-         *
-         * A JSON object with exactly these members; this shape is stable, and the
-         * same object is the `plan` member of [`FfiMatchedCredential::zkp_req`]:
-         *
-         * - `functions`: array, in request order, of `{function_id, handle, params}`.
-         * `function_id` is `id` in a `req` item and `fn_id` in a `_req` item;
-         * `handle` is `return` or `id` respectively. `params` is a flat object:
-         * the declared params that were present, plus every other param unchanged.
-         * Values of declared params are strings, and `full-date` ones are
-         * validated.
-         * - `system_filter`: `{proof_systems?, system_ids?}`, the verifier's
-         * `proof_system_values` and `system_id_values` (from either form of
-         * `vp_formats_supported.zkp_req`). A member is absent when the verifier
-         * did not send it; a present empty list is passed through, not rejected.
-         * - `meta_doctype`: `meta.doctype_value`, or `null`.
-         * - `raw`: the credential query exactly as parsed, so members this version
-         * does not know survive. It is verifier-supplied and unauthenticated.
-         *
-         * Normative cases for both the plan and every rejection are the vectors in
-         * `crates/siros-dc-matcher-core/tests/vectors/zkp_req/`.
+         * This is the structural check of the verifier-side planner the core crate
+         * publishes (superseded on the wallet side by the catalogue in the wallet
+         * core, which the matching above already applies; kept because published
+         * verifier builds consume it).
          *
          * # Errors
          *

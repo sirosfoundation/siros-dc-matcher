@@ -26,15 +26,65 @@
 //! stated plainly in the README rather than left to be rediscovered.
 
 use serde::{Deserialize, Serialize};
-
-use crate::profile::MatchProfile;
+use std::collections::BTreeMap;
 
 /// Format version of the blob.
 ///
 /// Bumped only for a change an older matcher cannot safely ignore. Adding an
 /// optional field is not such a change — that is what
 /// `#[serde(default)]` throughout this module is for.
-pub const VERSION: u32 = 1;
+///
+/// Version 2 (the switch to the wallet core's matching): the match profile
+/// lost its rule fields — the protocols, the format mappings, the `meta`
+/// operators — because the rules became code in the engine, and an older
+/// matcher reading a version-2 blob would apply its defaults to a
+/// registration that no longer carries the rules it needs, declining
+/// everything with nothing said. The blob also gained `registered`, the
+/// registration's proof date, and the per-credential wallet-state ids.
+pub const VERSION: u32 = 2;
+
+/// The `zkp_req` capability family: one entry per proof system the wallet
+/// can prove with.
+pub const ZKP_REQ_CAPABILITY: &str = "zkp_req";
+
+/// The retired `zk_system` family of the `mso_mdoc_zk` path. The family
+/// stays a named constant because old blobs carry entries under it and a
+/// registered one is no reason to stop reading the blob; the queries it
+/// served match nothing since the mdoc ZK path retired.
+pub const ZK_CAPABILITY: &str = "zk_system";
+
+/// What a registration carries beside its credentials: the debug flag and
+/// the proof systems the wallet registered.
+///
+/// The rules this used to hold — the protocol parsers, the format
+/// mappings, the `meta` operators — retired with the in-repo evaluator
+/// they configured (R-G8: the rules became code; see the engine crate).
+/// Blobs written before the switch carry them, and this reader ignores
+/// what it no longer reads, as the versioned-blob contract says it must.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MatchProfile {
+    /// Whether a request that matches nothing gets a debug entry naming
+    /// why. Off in production: an end user cannot act on "not
+    /// satisfiable", and selecting the entry hands the wallet a
+    /// credential id that does not exist.
+    #[serde(default)]
+    pub debug: bool,
+    /// The proof systems the wallet registered, by capability family.
+    /// [`ZKP_REQ_CAPABILITY`] names one entry per system the wallet can
+    /// prove with; the engine maps them to the systems in code.
+    #[serde(default)]
+    pub capabilities: BTreeMap<String, Vec<Capability>>,
+}
+
+/// One proof system the wallet registered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capability {
+    /// The system, e.g. `longfellow-libzk-v1`.
+    pub system: String,
+    /// The system's registration parameters, as string pairs.
+    #[serde(default)]
+    pub params: BTreeMap<String, String>,
+}
 
 /// Everything a wallet registers: what it holds, and the rules for offering it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +93,17 @@ pub struct CredentialDatabase {
     pub version: u32,
     /// The rules this wallet wants applied. See [`MatchProfile`].
     pub profile: MatchProfile,
+    /// When the wallet registered, as an RFC 3339 `full-date`
+    /// (`YYYY-MM-DD`): the proof date the matching pairs `zkp_req` options
+    /// at. The blob is written on the device, where the clock is; the
+    /// picker host has none.
+    ///
+    /// A blob written before the field existed carries none, and the
+    /// engine offers no `zkp_req` credential for it: the age bounds of a
+    /// proof need a date, and inventing one would offer a proof the wallet
+    /// may not be able to make.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered: Option<String>,
     /// Credentials available for matching.
     pub credentials: Vec<Credential>,
     /// Icon bytes, concatenated and referenced by [`IconRef`].
@@ -82,6 +143,24 @@ pub struct Credential {
     /// Where this credential's icon lives in [`CredentialDatabase::icons`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<IconRef>,
+    /// The wallet-state `credentialId`, when the wallet registered it: what
+    /// the picker's `Pick` names (K3), and what the wallet's re-plan
+    /// resolves the pick against.
+    ///
+    /// A blob written before the field existed carries none, and the
+    /// matcher derives a stand-in from [`id`] — stable within a blob, but
+    /// not the wallet's own id, so a pick of such a credential does not
+    /// round-trip.
+    ///
+    /// [`id`]: Self::id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_id: Option<u64>,
+    /// The wallet-state `instanceId`, when the wallet registered it; see
+    /// [`credential_id`].
+    ///
+    /// [`credential_id`]: Self::credential_id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<u64>,
     /// Claims available for matching and display.
     #[serde(default)]
     pub claims: Vec<Claim>,
@@ -146,6 +225,7 @@ impl CredentialDatabase {
         Self {
             version: VERSION,
             profile,
+            registered: None,
             credentials: Vec::new(),
             icons: Vec::new(),
         }
@@ -196,29 +276,25 @@ impl CredentialDatabase {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::profile::{FormatRule, MetaRule, Op, Requirement};
 
     fn sample() -> CredentialDatabase {
         let mut profile = MatchProfile::default();
-        profile.formats.push(FormatRule {
-            query_format: "mso_mdoc_zk".into(),
-            stored_formats: vec!["mso_mdoc".into()],
-            requires: vec![Requirement {
-                capability: "zk_system".into(),
-                from_meta: "zk_system_type".into(),
+        profile.capabilities.insert(
+            ZKP_REQ_CAPABILITY.to_owned(),
+            vec![Capability {
+                system: "longfellow-libzk-v1".into(),
+                params: BTreeMap::new(),
             }],
-        });
-        profile.meta_rules.push(MetaRule {
-            meta_key: "doctype_value".into(),
-            field: Some("doctype".into()),
-            op: Op::Eq,
-        });
+        );
 
         CredentialDatabase {
             version: VERSION,
             profile,
+            registered: Some("2026-12-03".into()),
             credentials: vec![Credential {
                 id: "cred-1".into(),
+                credential_id: Some(1),
+                instance_id: Some(1),
                 format: "mso_mdoc".into(),
                 doctype: Some("org.iso.18013.5.1.mDL".into()),
                 vct: None,

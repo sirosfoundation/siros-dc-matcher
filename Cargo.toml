@@ -3,8 +3,8 @@ resolver = "2"
 members = [
     "crates/android-credman-sys",
     "crates/android-credman",
-    "crates/siros-dcql",
     "crates/siros-dc-matcher-core",
+    "crates/siros-dc-matcher-engine",
     "crates/siros-dc-matcher-wasm",
     "crates/siros-dc-matcher-ffi",
     "crates/siros-dc-matcher-testhost",
@@ -15,15 +15,17 @@ edition = "2021"
 license = "BSD-2-Clause"
 repository = "https://github.com/sirosfoundation/siros-dc-matcher"
 authors = ["SIROS Foundation"]
-# Held by everything that ships inside the credential picker — siros-dcql,
-# -core, -wasm and the two android-credman crates — and checked on 1.82 in
-# CI. The -ffi and -testhost crates override this upward: uniffi's bindgen
-# chain and wasmtime both need more.
-rust-version = "1.82"
+# Held by everything that ships inside the credential picker — the two
+# android-credman crates — and checked in CI at the floor of the
+# siros-wallet-core engine the picker now links (1.94; the former 1.82
+# floor of the in-repo evaluator died with it). The -ffi and -testhost
+# crates override this upward: uniffi's bindgen chain and wasmtime both
+# need more.
+rust-version = "1.94"
 
 [workspace.dependencies]
-siros-dcql = { version = "0.12.0", path = "crates/siros-dcql" }
 siros-dc-matcher-core = { path = "crates/siros-dc-matcher-core" }
+siros-dc-matcher-engine = { path = "crates/siros-dc-matcher-engine" }
 android-credman = { path = "crates/android-credman", version = "0.1.0" }
 
 # Strings that are UTF-8 and NUL-terminated at once: the string type of the
@@ -39,6 +41,17 @@ ciborium = "0.2"
 rustc-hash = "2.1.3"
 # Every error type derives `Display` and `Error` with it.
 thiserror = "2"
+
+# The wallet core, one git rev across the workspace (see each engine dep and
+# the [patch] below): the picker runs its presentation core
+# (`siros-presentation`'s no-`wallet` K2 subset), and `siros-dcql` lives there
+# since the fork here was deleted. Moving the rev is a deliberate,
+# reviewable change.
+[patch.crates-io]
+# Nothing in this workspace may resolve `siros-dcql` from crates.io: the
+# engine's `siros-presentation` depends on the wallet-core workspace's
+# member of the same name, and two sources of one name cannot coexist.
+siros-dcql = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3" }
 
 # clippy.toml names the std methods that panic on an argument. The tests may
 # call them; each crate root denies them outside its tests.

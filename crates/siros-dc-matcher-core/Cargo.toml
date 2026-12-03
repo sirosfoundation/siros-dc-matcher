@@ -1,7 +1,7 @@
 [package]
 name = "siros-dc-matcher-core"
 version = "0.12.0"
-description = "The credential blob, match profile, request reading and zkp_req planner of the SIROS DC API matcher"
+description = "The credential blob and the verifier-side zkp_req planner of the SIROS DC API matcher"
 publish = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,6 @@ rust-version.workspace = true
 test-fixtures = []
 
 [dependencies]
-siros-dcql = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ciborium = { workspace = true }

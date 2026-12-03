@@ -1,8 +1,8 @@
 # siros-dc-matcher
 
-A credential matcher for the W3C Digital Credentials API on Android, the DCQL
-engine behind it, and typed bindings of the Credential Manager host ABI, as a
-Rust workspace.
+The Android credential picker's matcher, and the typed bindings of the
+Credential Manager host ABI it ships with, as a Rust workspace. The matching
+itself is the wallet core's — this repository is the platform packaging.
 
 On Android, a wallet does not answer a `navigator.credentials.get({digital: …})`
 call directly. It registers a snapshot of its credentials with Play Services
@@ -10,16 +10,18 @@ ahead of time, and Play Services runs a **matcher** — a WebAssembly module —
 inside the credential-picker process to decide which credentials to offer. The
 wallet app is launched only after the user picks one.
 
-`matcher.wasm` is that module. Its rules come from a **match profile** carried
-in the registered blob rather than compiled in, so which formats and protocols
-a wallet answers is a re-registration rather than a release. The same matching
-code is also exposed over UniFFI, so a wallet can run in-process the decision
-the picker will make out-of-process.
+`matcher.wasm` is that module. The matching it runs is
+[`siros-wallet-core`](https://github.com/sirosfoundation/siros-wallet-core)'s
+presentation core — `siros-presentation`'s no-`wallet` subset, the K2 the
+architecture assigns the credential picker — over this repository's registered
+blob: one matching implementation, the same one the native SDKs and the wallet
+run, with the specification's semantics carried once instead of once per
+platform. The same decision is also exposed over UniFFI, so a wallet can run
+in-process what the picker will make out-of-process.
 
 Released artifacts are on the
 [releases page](https://github.com/sirosfoundation/siros-dc-matcher/releases):
 `matcher.wasm` and its digest, an Android AAR, and an XCFramework.
-`siros-dcql` is on [crates.io](https://crates.io/crates/siros-dcql).
 
 ## Build and test
 
@@ -57,17 +59,17 @@ python3 scripts/check_panic_sites.py Cargo.toml
 make matcher && python3 scripts/check_matcher_abi.py \
   target/wasm32-wasip1/wasm-release/matcher.wasm
 make check-bindings    # committed bindings match the current API
-cargo publish --locked --dry-run -p siros-dcql
-cargo +1.82 check --locked --all-features \
-  -p siros-dcql -p siros-dc-matcher-core -p siros-dc-matcher-wasm \
+cargo publish --locked --dry-run -p siros-dc-matcher-core
+cargo +1.94 check --locked --all-features \
+  -p siros-dc-matcher-core -p siros-dc-matcher-engine -p siros-dc-matcher-wasm \
   -p android-credman-sys -p android-credman
-cargo +1.82 check --locked --all-features --target wasm32-wasip1 \
+cargo +1.94 check --locked --all-features --target wasm32-wasip1 \
   -p siros-dc-matcher-wasm -p android-credman-sys -p android-credman
-cargo semver-checks --package siros-dcql
 ```
 
-The last three need `rustup toolchain install 1.82 --target wasm32-wasip1`
-and `cargo install cargo-semver-checks --locked`.
+The MSRV check needs `rustup toolchain install 1.94 --target wasm32-wasip1`.
+The first build fetches the `siros-wallet-core` git revision the workspace
+pins (see `[patch.crates-io]` in the root manifest).
 
 CI also enforces three things a green build does not imply:
 
@@ -81,7 +83,7 @@ CI also enforces three things a green build does not imply:
 - **Host ABI imports.** `scripts/check_matcher_abi.py` checks each import of
   `matcher.wasm`, with its signature, against the Credential Manager ABI
   table and the WASI functions the host provides.
-- **A 307,200-byte (300 KiB) size budget** for `matcher.wasm`, which runs in someone else's
+- **A 317,440-byte (310 KiB) size budget** for `matcher.wasm`, which runs in someone else's
   process. Raising it takes a line in `.github/workflows/ci.yml` and a reason.
 
 ### Bindings and mobile artifacts
@@ -125,8 +127,8 @@ Two profile details are load-bearing and easy to undo:
 |---|---|---|
 | [`android-credman-sys`](crates/android-credman-sys) | `wasm32` | The Credential Manager host imports, one module per host level. [`ABI.md`](crates/android-credman-sys/ABI.md) is the contract and its evidence. |
 | [`android-credman`](crates/android-credman) | any | The host ABI as types: nullability, version gating, set shape. |
-| [`siros-dcql`](crates/siros-dcql) | any | OpenID4VP 1.0 DCQL: claims-path pointers (§7), credential and credential-set queries (§6.1–6.3), selection (§6.4). No I/O, no platform. Published to crates.io. |
-| [`siros-dc-matcher-core`](crates/siros-dc-matcher-core) | any | The credential blob and its CBOR codec, the match profile and its evaluator, protocol dispatch, purpose lines, and the `zkp_req` planner and response check. |
+| [`siros-dc-matcher-core`](crates/siros-dc-matcher-core) | any | The credential blob and its CBOR codec, and the verifier-side `zkp_req` planner, response check and proof time. Published to crates.io; the verifier builds consume it from there. |
+| [`siros-dc-matcher-engine`](crates/siros-dc-matcher-engine) | any | The picker's matching engine: the wallet core's `siros-presentation` K2 subset over the registered blob. Never published — a published crate cannot depend on git sources. |
 | [`siros-dc-matcher-wasm`](crates/siros-dc-matcher-wasm) | `wasm32-wasip1` | The matcher binary. Ships `matcher.wasm`. |
 | [`siros-dc-matcher-ffi`](crates/siros-dc-matcher-ffi) | UniFFI | Kotlin and Swift surface: build the registration blob, run the same match in-process, and plan a `zkp_req` query. |
 | [`siros-dc-matcher-testhost`](crates/siros-dc-matcher-testhost) | native, dev | A wasmtime host implementing the Credential Manager ABI, so the shipping `.wasm` is testable off-device. |
@@ -136,16 +138,24 @@ Two profile details are load-bearing and easy to undo:
 [`docs/zkp_req_response.md`](docs/zkp_req_response.md) cover the `zkp_req` request and
 presentation.
 
-## The match profile
+## The matching
 
-Matching rules travel with the registered blob: which protocols to accept,
-which query formats map to which stored formats, how `meta` keys constrain a
-match, and what the wallet can actually produce.
+The matcher holds no matching semantics of its own. What the wallet core owns
+(`docs/wallet-core-architecture.md` §7 of the wallet-core repository assigns
+every piece): request intake (`siros-oid4vp`), matching, offers and picks
+(`siros-presentation`), purpose lines and proof rows (`siros-display`), the
+nym_auth catalogue and its systems in code (`siros-zkp-catalogues`). What this
+repository owns is the platform's half: the registered blob and its versioned
+CBOR codec, the Credential Manager host ABI, the picker entry emission, the
+bindings — and the engine crate that assembles the wallet core over the blob
+(`R-G8`: the retired match profile's rules became code).
 
-The profile is not a programming language. Its operators are fixed — `eq`,
-`in`, `prefix`, `exists`, `ignore` — with no arithmetic and no user-supplied
-expressions. Anything past that boundary is a matcher release, not a config
-change.
+The match profile the blob used to carry retired with the switch. Its
+protocol table is the engine's `REGISTERED` protocols; its format mapping is
+the format table (A1); its `meta` operators are DCQL's own; its `zk_system`
+family is the retired mdoc ZK path; its `zkp_req` parameters are the systems
+in code. Old blobs still decode — the versioned-blob contract — and their
+retired rules are ignored, as `#[serde(default)]` has always promised.
 
 ## Privacy note
 

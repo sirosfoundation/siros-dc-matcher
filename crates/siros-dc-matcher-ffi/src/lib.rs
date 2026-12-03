@@ -39,8 +39,10 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use siros_dc_matcher_core::db::{Claim, Credential, CredentialDatabase, IconRef};
-use siros_dc_matcher_core::profile::{Capability, MatchProfile, ZKP_REQ_CAPABILITY, ZK_CAPABILITY};
+use siros_dc_matcher_core::db::{
+    Capability, Claim, Credential, CredentialDatabase, IconRef, MatchProfile, ZKP_REQ_CAPABILITY,
+    ZK_CAPABILITY,
+};
 
 pub mod matching;
 
@@ -104,6 +106,17 @@ pub struct FfiCredential {
     pub subtitle: String,
     /// An icon added to the blob when it was built, by its id.
     pub icon_id: Option<String>,
+    /// The wallet-state `credentialId`, when the wallet knows it: what the
+    /// picker's `pick` payload names, and what the wallet's re-plan
+    /// resolves the pick against (K3).
+    ///
+    /// `None` keeps the old behaviour — the wallet reads the opaque `id`
+    /// — but the pick of such a credential does not round-trip, so an SDK
+    /// on the K3 path registers the real ids.
+    pub credential_id: Option<u64>,
+    /// The wallet-state `instanceId`, when the wallet knows it; see
+    /// [`FfiCredential::credential_id`].
+    pub instance_id: Option<u64>,
     /// Claims available for matching and display.
     pub claims: Vec<FfiClaim>,
 }
@@ -194,44 +207,36 @@ impl SirosBlobBuilder {
 
     /// Declare a ZK proof system this wallet can actually produce.
     ///
-    /// Without this, a `mso_mdoc_zk` request matches nothing — which is the
-    /// correct outcome for a wallet that cannot produce the proof.
+    /// Retired with the mdoc ZK path: a `mso_mdoc_zk` request matches
+    /// nothing since the switch (the architecture retired the format; see
+    /// wallet-core's `docs/wallet-core-architecture.md` §7). The method
+    /// stays so a registration that calls it still builds — the entry is
+    /// recorded and matched by nothing, which is the honest outcome for a
+    /// format no one asks for any more.
     pub fn add_zk_system(&self, capability: FfiCapability) {
         self.state().zk_systems.push(capability);
     }
 
-    /// Register a `zkp_req` circuit this wallet can prove with.
+    /// Register a `zkp_req` proof system this wallet can prove with.
     ///
-    /// `system` is the proof system (for example `longfellow-libzk-v1`). The
-    /// params are opaque strings the matcher reads only as follows:
+    /// `system` is the proof system: `longfellow-libzk-v1`, `vega-v1`, or
+    /// any string naming the system's own words — the engine reads which
+    /// system the registration names and the system's code (the nym_auth
+    /// catalogue in the wallet core) supplies the rest: its circuits, its
+    /// functions, its backends, its parameter rules (N5: systems in code).
     ///
-    /// - `system_id` is matched against a verifier's `system_id_values`.
-    /// - `functions`, if given as a comma-separated list of function ids,
-    ///   limits which requested functions this circuit is offered for. A
-    ///   circuit that declares no `functions` is not filtered by function.
-    /// - `credential_type`, if given, restricts the circuit to one credential
-    ///   type (an mdoc doctype or an SD-JWT VC `vct`): it is offered only for a
-    ///   request whose `meta.doctype_value` equals it or whose
-    ///   `meta.vct_values` contains it. A request whose `meta` names neither
-    ///   is not offered a restricted circuit. Absent means unrestricted. An
-    ///   empty string is a type like any other and matches nothing.
-    /// - `capabilities`, if given, is the circuit catalog's `capabilities`
-    ///   object as a JSON string. It replaces `functions` and
-    ///   `credential_type`, which are then not read. The circuit is offered for
-    ///   a request only if the catalog's matching rule (steps 3 to 5) holds:
-    ///   presentation `zkp_req` and the credential's type equal the
-    ///   request's, every requested function is declared with params its
-    ///   constraints accept and within its `max`, and every `always` function
-    ///   was requested. A value that is not a valid capabilities object
-    ///   (unparseable, unknown keys, schema other than 1) is not an error
-    ///   here: the circuit is simply never offered. This method cannot fail,
-    ///   and offering a circuit on a description the matcher cannot read would
-    ///   be the wrong way to fail. Function ids, param names and values are
-    ///   opaque strings.
+    /// The params the retired match profile used to read — `system_id`,
+    /// `functions`, `credential_type`, `capabilities` — are no longer
+    /// read: the system's code knows its circuits, so the registration
+    /// keeps the parameters for an older matcher's sake and the engine
+    /// reads the `system` alone. Call once per system; with none
+    /// registered, `zkp_req` requests match nothing.
     ///
-    /// A registration without `credential_type` and `capabilities` behaves as it did in
-    /// 0.8.0. Call once per circuit; with none registered, `zkp_req`
-    /// requests match nothing.
+    /// The blob must also carry a registration date — [`SirosBlobBuilder`]
+    /// stamps it at [`SirosBlobBuilder::build`] from the device clock —
+    /// because a proof's age bounds need a date and the picker host has
+    /// none. A blob without one offers no `zkp_req` credential: fail
+    /// closed, never a proof the wallet may not be able to make.
     pub fn add_zkp_req_system(&self, capability: FfiCapability) {
         self.state().zkp_req_systems.push(capability);
     }
@@ -288,6 +293,8 @@ impl SirosBlobBuilder {
             };
             credentials.push(Credential {
                 id: c.id.clone(),
+                credential_id: c.credential_id,
+                instance_id: c.instance_id,
                 format: c.format.clone(),
                 doctype: c.doctype.clone(),
                 vct: c.vct.clone(),
@@ -307,8 +314,10 @@ impl SirosBlobBuilder {
             });
         }
 
-        let mut profile = MatchProfile::siros_default();
-        profile.debug = s.debug;
+        let mut profile = MatchProfile {
+            debug: s.debug,
+            ..Default::default()
+        };
         if !s.zk_systems.is_empty() {
             profile.capabilities.insert(
                 ZK_CAPABILITY.to_string(),
@@ -346,12 +355,42 @@ impl SirosBlobBuilder {
         let db = CredentialDatabase {
             version: siros_dc_matcher_core::db::VERSION,
             profile,
+            // The registration date, stamped here on the device: the proof
+            // date of `zkp_req` age bounds. The picker host has no clock,
+            // so the blob is the only place it can come from.
+            registered: Some(today()),
             credentials,
             icons,
         };
         db.to_cbor().map_err(|e| BlobError::Encoding {
             reason: e.to_string(),
         })
+    }
+}
+
+/// Today, as an RFC 3339 `full-date`, or `None` — which offers no `zkp_req`
+/// credential — when the device clock is before the epoch or unreadable.
+fn today() -> String {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return String::new();
+    };
+    // Civil-from-days (Howard Hinnant's algorithm), in UTC.
+    let days = i64::try_from(now.as_secs() / 86_400).unwrap_or(0);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    match (u32::try_from(year), u8::try_from(month), u8::try_from(day)) {
+        (Ok(year), Ok(month), Ok(day)) if (1..=12).contains(&month) => {
+            format!("{year:04}-{month:02}-{day:02}")
+        }
+        _ => String::new(),
     }
 }
 
@@ -375,6 +414,8 @@ mod tests {
             title: "Driving Licence".into(),
             subtitle: "Transportstyrelsen".into(),
             icon_id: icon_id.map(str::to_owned),
+            credential_id: None,
+            instance_id: None,
             claims: vec![FfiClaim {
                 path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
                 value: "Johansson".into(),
@@ -427,16 +468,12 @@ mod tests {
         }
     }
 
-    /// Without a declared ZK system there is no capability, so a mso_mdoc_zk
-    /// request has nothing to satisfy it. That is the correct outcome for a
-    /// wallet that cannot produce the proof.
+    /// The ZK capability family is recorded when declared, and matched by
+    /// nothing: the mdoc ZK path retired with the switch to the wallet
+    /// core's matching. Recording it is what keeps an older registration
+    /// building — an SDK that calls `addZkSystem` still gets its blob.
     #[test]
-    fn zk_capability_appears_only_when_declared() {
-        let b = SirosBlobBuilder::new();
-        b.add_credential(credential("cred-1", None));
-        let db = CredentialDatabase::from_cbor(&b.build().unwrap()).unwrap();
-        assert!(db.profile.capabilities.is_empty());
-
+    fn zk_capability_is_recorded_but_matched_by_nothing() {
         let b = SirosBlobBuilder::new();
         b.add_credential(credential("cred-1", None));
         b.add_zk_system(FfiCapability {
@@ -446,18 +483,36 @@ mod tests {
         let db = CredentialDatabase::from_cbor(&b.build().unwrap()).unwrap();
         let systems = db.profile.capabilities.get("zk_system").unwrap();
         assert_eq!(systems[0].system, "longfellow-libzk-v1");
-        // The parameter must survive: it is what distinguishes a circuit this
-        // wallet has from one it does not.
-        assert_eq!(systems[0].params.get("num_attributes").unwrap(), "4");
     }
 
-    /// The ZK format rule is present by default, and maps onto plain mdoc.
+    /// The builder stamps the registration date from the device clock:
+    /// a proof's age bounds need one, and the picker host has none.
     #[test]
-    fn default_profile_routes_zk_requests_to_mdoc_storage() {
-        let p = MatchProfile::siros_default();
-        assert!(p.format_matches("mso_mdoc_zk", "mso_mdoc"));
-        assert!(!p.format_matches("mso_mdoc_zk", "dc+sd-jwt"));
-        assert!(!p.format_matches("something-new", "mso_mdoc"));
+    fn build_stamps_the_registration_date() {
+        let b = SirosBlobBuilder::new();
+        b.add_credential(credential("cred-1", None));
+        let db = CredentialDatabase::from_cbor(&b.build().unwrap()).unwrap();
+        let date = db.registered.as_deref().unwrap();
+        // RFC 3339 `full-date`: ten characters, dashes in the right places.
+        // The clock says the rest; a builder stamping "2020-01-01" forever
+        // would be the bug this catches.
+        assert_eq!(date.len(), 10, "the date is a full-date: {date}");
+        assert_eq!(&date[4..5], "-");
+        assert_eq!(&date[7..8], "-");
+    }
+
+    /// The wallet-state ids a registration carries are what the pick
+    /// names (K3): a blob built with them keeps them.
+    #[test]
+    fn the_wallet_state_ids_survive_the_blob() {
+        let mut c = credential("cred-1", None);
+        c.credential_id = Some(42);
+        c.instance_id = Some(43);
+        let b = SirosBlobBuilder::new();
+        b.add_credential(c);
+        let db = CredentialDatabase::from_cbor(&b.build().unwrap()).unwrap();
+        assert_eq!(db.credentials[0].credential_id, Some(42));
+        assert_eq!(db.credentials[0].instance_id, Some(43));
     }
 }
 
@@ -491,6 +546,8 @@ mod poison_tests {
             title: "Driving Licence".into(),
             subtitle: "Transportstyrelsen".into(),
             icon_id: None,
+            credential_id: None,
+            instance_id: None,
             claims: vec![],
         });
 

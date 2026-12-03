@@ -20,15 +20,19 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use siros_dc_matcher_core::db::{Claim, Credential, CredentialDatabase, IconRef, VERSION};
-use siros_dc_matcher_core::profile::{Capability, MatchProfile};
+use siros_dc_matcher_core::db::{
+    Capability, Claim, Credential, CredentialDatabase, IconRef, MatchProfile, VERSION,
+};
 
-/// A blob exercising every field the format has, including the ZK path.
+/// A blob exercising every field the format has.
 ///
 /// Deliberately not minimal: a golden vector that omits a field cannot detect
 /// that field's encoding changing.
 fn reference_database() -> CredentialDatabase {
     let mut capabilities = BTreeMap::new();
+    // The retired `zk_system` family: a registration that declares it keeps
+    // its entry — the field is exercised because blobs in the field carry
+    // it, not because anything matches on it any more.
     capabilities.insert(
         "zk_system".to_string(),
         vec![Capability {
@@ -39,18 +43,27 @@ fn reference_database() -> CredentialDatabase {
             ]),
         }],
     );
+    capabilities.insert(
+        "zkp_req".to_string(),
+        vec![Capability {
+            system: "longfellow-libzk-v1".into(),
+            params: BTreeMap::new(),
+        }],
+    );
 
-    // Built from the profile wallets actually register, not a restatement of
-    // it. A fixture that describes the default separately drifts from it, and
-    // then guards a format nothing ships.
-    let mut profile = MatchProfile::siros_default();
-    profile.capabilities = capabilities;
+    let profile = MatchProfile {
+        debug: false,
+        capabilities,
+    };
 
     CredentialDatabase {
         version: VERSION,
         profile,
+        registered: Some("2026-12-03".into()),
         credentials: vec![Credential {
             id: "urn:siros:credential:1".into(),
+            credential_id: Some(1),
+            instance_id: Some(1),
             format: "mso_mdoc".into(),
             doctype: Some("org.iso.18013.5.1.mDL".into()),
             vct: None,
@@ -78,7 +91,7 @@ fn reference_database() -> CredentialDatabase {
 }
 
 fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/credential_database_v1.cbor")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/credential_database_v2.cbor")
 }
 
 #[test]
@@ -115,6 +128,22 @@ fn committed_vector_still_decodes() {
     let bytes = std::fs::read(golden_path()).expect("golden vector");
     let decoded = CredentialDatabase::from_cbor(&bytes).expect("decoding golden vector");
     assert_eq!(decoded, reference_database());
+}
+
+/// A version-1 blob — written before the switch, when the match profile
+/// still carried its rules and the credentials no wallet-state ids —
+/// decodes: the unknown members are ignored and the retired rules are
+/// dropped, which is the versioned-blob contract, and what the matcher in
+/// the field does with a registration that predates it.
+#[test]
+fn a_version_one_blob_still_decodes() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/credential_database_v1.cbor");
+    let bytes = std::fs::read(&path).expect("the version-1 golden vector");
+    let decoded = CredentialDatabase::from_cbor(&bytes).expect("decoding a version-1 blob");
+    assert_eq!(decoded.version, 1);
+    assert_eq!(decoded.registered, None);
+    assert_eq!(decoded.credentials[0].credential_id, None);
 }
 
 /// Truncating the golden vector anywhere must produce an error, never a panic
