@@ -5,6 +5,12 @@
 //! this wallet registered, decides which credentials to offer, and emits picker
 //! entries.
 //!
+//! The decision itself is the wallet core's: this binary reads the inputs,
+//! hands them to the engine crate (`siros-dc-matcher-engine`, the
+//! presentation core's K2 subset over the registered blob), and renders what
+//! it returns. The shells hold no matching semantics — that is the switch's
+//! point: one matching implementation, in the wallet core.
+//!
 //! # A trap is a silent failure
 //!
 //! If this binary panics, the picker shows no entries — which the user cannot
@@ -54,25 +60,14 @@ extern "C" fn _start() {
 use android_credman::SetSink;
 use picker::{emit_set, Member};
 use siros_dc_matcher_core::db::CredentialDatabase;
-use siros_dc_matcher_core::evaluator::{credentials, resolve, ProfilePolicy};
-use siros_dc_matcher_core::request::{diagnose, first_supported_context};
-use siros_dc_matcher_core::zkp_req::{Params, Plan};
-use siros_dcql::execute;
+use siros_dc_matcher_engine::{self as engine, Read};
 
-/// Prefix of the set ids: combination `n` is the set `siros-n`.
+/// Prefix of the set ids: offer `n` is the set `siros-n`.
 ///
 /// A set is a group of entries the picker selects *together*. Each set holds
-/// the members of one combination, which the user presents as a unit; the
-/// alternative combinations are separate sets.
+/// the members of one offer, which the user presents as a unit; the
+/// alternative ways to satisfy the request are separate sets.
 const SET_PREFIX: &str = "siros";
-
-/// How many combinations to offer at most.
-///
-/// The count is a product — three queries with four candidates each is
-/// sixty-four — and a picker cannot use them all. The number dropped travels
-/// in entry metadata rather than vanishing, because a list of options that
-/// quietly omits some is one the user cannot reason about.
-const MAX_COMBINATIONS: usize = 32;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -127,65 +122,46 @@ fn run(input: &Input<'_>, sets: &mut impl SetSink) {
         enabled: db.profile.debug,
     };
 
-    // The whole request context, not only the query: a `zkp_req` request is
-    // matched against the verifier's `client_metadata` and has no typed DCQL
-    // form when it uses the rulebook example's `claims` object. Nothing in the
-    // context is authenticated; the wallet checks the request at selection.
-    let Some((context, query)) = first_supported_context(request, &db.profile, None)
-        .and_then(|context| Some((context.clone(), context.matching_query()?)))
-    else {
-        diag.emit(sets, "request", || diagnose(request, &db.profile));
-        return;
+    // The engine reads the request: the first entry that names a registered
+    // protocol and reads, which is what makes the verifier's protocol
+    // negotiation work. Nothing in it is authenticated; the wallet checks
+    // the request at selection.
+    let decision = match engine::decide_dc_api(&db, request) {
+        Read::Decided(decision) => decision,
+        Read::Unsupported(_) | Read::Unreadable(_) => {
+            // The engine does not name the reason twice: re-reading the
+            // request here would compose it on the production path too.
+            // What the debug entry loses is the engine's own wording —
+            // the wallet-side logs keep it, through the FFI's errors.
+            diag.emit(sets, "request", || "no readable request entry".to_owned());
+            return;
+        }
     };
-    let protocol = context.protocol.as_str();
 
-    let held = credentials(&db);
-    let policy = ProfilePolicy::new(&db.profile).with_context(&context);
-    let result = execute(&query, &held, &policy);
-
-    // "If the Wallet cannot deliver all non-optional Credentials requested by
-    // the Verifier according to these rules, it MUST NOT return any
-    // Credential(s)" — OpenID4VP 1.0 §6.4. Offering the half that matched
+    // OpenID4VP 1.0 §6.4: "If the Wallet cannot deliver all non-optional
+    // Credentials requested by the Verifier according to these rules, it
+    // MUST NOT return any Credential(s)". Offering the half that matched
     // would be worse than offering nothing: the user consents to a
     // presentation that cannot satisfy the verifier.
-    if !result.satisfiable {
-        diag.emit(sets, "unsatisfiable", || {
-            format!(
-                "{protocol}: parsed {} cred queries, not satisfiable",
-                query.credentials.len()
-            )
-        });
+    if let Some(declined) = &decision.declined {
+        diag.emit(sets, &declined.code, || declined.message.clone());
         return;
     }
 
-    // A combination is what the picker offers as one selectable option: every
-    // member is presented together and consented to as a unit. Alternatives
-    // are separate combinations, and therefore separate sets.
-    let enumerated = result.combinations(MAX_COMBINATIONS);
-    if enumerated.combinations.is_empty() {
-        diag.emit(sets, "zero", || {
-            format!(
-                "{protocol}: satisfiable but zero combinations ({} held)",
-                held.len()
-            )
-        });
-        return;
-    }
-
-    for (index, combination) in enumerated.combinations.iter().enumerate() {
-        // Resolve every member before declaring the set. Skipping one after
-        // the fact would leave the declared length disagreeing with the
-        // entries actually added, and a gap in the positions — which the host
-        // is right to treat as a matcher bug. A combination we cannot fully
-        // emit is not offered at all.
-        let resolved: Option<Vec<_>> = combination
+    for (index, offer) in decision.offers.iter().enumerate() {
+        // Resolved before declaring the set. Skipping one after the fact
+        // would leave the declared length disagreeing with the entries
+        // actually added, and a gap in the positions — which the host is
+        // right to treat as a matcher bug. An offer we cannot fully emit is
+        // not offered at all.
+        let resolved: Option<Vec<_>> = offer
             .members
             .iter()
-            .map(|(query_id, candidate)| {
+            .map(|member| {
                 db.credentials
                     .iter()
-                    .find(|c| c.id == candidate.credential_id)
-                    .map(|credential| (query_id, candidate, credential))
+                    .find(|c| c.id == member.credential_id)
+                    .map(|credential| (member, credential))
             })
             .collect();
         let Some(resolved) = resolved else {
@@ -194,180 +170,66 @@ fn run(input: &Input<'_>, sets: &mut impl SetSink) {
 
         let set_id = format!("{SET_PREFIX}-{index}");
 
-        // Why the verifier says it wants this combination (§6.2). Computed
-        // once per combination and shown on each of its entries: the purposes
-        // belong to the credential sets the combination satisfies, and the
-        // combination is what the user is consenting to as a unit, so every
-        // card in it is being offered for those reasons.
-        let purpose = siros_dc_matcher_core::purpose::line(&combination.purposes);
+        // Why the verifier says it wants this offer (§6.2). Computed once
+        // per offer and shown on each of its entries: the purposes belong
+        // to the credential sets the offer satisfies, and the offer is what
+        // the user is consenting to as a unit, so every card in it is being
+        // offered for those reasons.
+        let purpose = offer.purpose_line.clone();
 
         let mut members = Vec::with_capacity(resolved.len());
-        for (query_id, candidate, credential) in &resolved {
-            // Resolved by core, which the FFI also calls: the wallet needs to
-            // know which proof to produce, and deriving that in two places is
-            // how the two would come to disagree.
-            let resolved = query
-                .credential(query_id)
-                .map(|cq| resolve(&policy, cq, candidate));
-            let capabilities = resolved
-                .as_ref()
-                .map(|r| r.capabilities.clone())
-                .unwrap_or_default();
-            let zk = resolved.as_ref().and_then(|r| r.zkp_req.as_ref());
-
-            let data = serde_json::json!({
-                "matcher": "siros-dc-matcher",
-                "protocol": protocol,
-                "query_id": query_id,
-                "credential_id": credential.id,
-                "capabilities": capabilities,
-                "claims": resolved.as_ref().map(|r| r.claims.clone()).unwrap_or_default(),
-                // For `zkp_req`: the chosen circuit and the planned
-                // request, the latter derived from an unverified request
-                // object. Absent for every other format.
-                "zkp_req": zk.map(|z| z.to_json()),
-                // The platform's own attestation of who is asking — the only
-                // trustworthy statement of that, since anything naming an
-                // origin inside the request body is the request describing
-                // itself. The wallet is told it separately, so carrying it
-                // lets the wallet check the matcher was shown the same caller.
-                "verified_origin": input.origin,
-                // How many further options existed. A picker showing the first
-                // few of many is telling the user those are all they have.
-                //
-                // Still a plain number, and still true — it is a lower bound
-                // when the product overflowed `usize`, not a wrapped value —
-                // but a wallet cannot tell a count from a bound by looking, so
-                // the second field says which this is.
-                "combinations_dropped": enumerated.dropped.count(),
-                "combinations_dropped_is_exact": enumerated.dropped.is_exact(),
-            })
-            .to_string();
-
-            // A `zkp_req` match discloses no claims, so its rows describe
-            // the proof being asked for instead, from the plan.
-            let fields = match zk {
-                Some(zk) => zkp_req_rows(&zk.plan),
-                None => disclosed_fields(credential, candidate),
-            };
+        for (member, credential) in &resolved {
+            // The platform's own attestation of who is asking — the only
+            // trustworthy statement of that, since anything naming an
+            // origin inside the request body is the request describing
+            // itself. The wallet is told it separately, so carrying it lets
+            // the wallet check the matcher was shown the same caller. The
+            // dropped counts ride along for the same reason: a wallet
+            // cannot tell a count from a bound by looking, so the second
+            // field says which this is.
+            let mut data = member.data.clone();
+            if let Some(object) = data.as_object_mut() {
+                object.insert(
+                    "verified_origin".to_owned(),
+                    serde_json::Value::String(input.origin.to_owned()),
+                );
+                object.insert(
+                    "combinations_dropped".to_owned(),
+                    serde_json::json!(decision.dropped),
+                );
+                object.insert(
+                    "combinations_dropped_is_exact".to_owned(),
+                    serde_json::json!(decision.dropped_is_exact),
+                );
+                // The pick payload (K3): what the wallet's re-plan
+                // resolves against its own intake. New with the switch;
+                // the wallet reads it to convert the chosen entry into a
+                // selection.
+                object.insert("pick".to_owned(), member.pick.clone());
+            }
             members.push(Member {
                 credential_id: &credential.id,
                 title: &credential.title,
                 subtitle: &credential.subtitle,
-                data,
+                data: data.to_string(),
                 // A null icon costs the whole entry: the host drops it and
                 // logs `Null icon for icon` in its own process, so a
                 // credential registered without image bytes would silently
-                // not exist in the picker. #19 gave the
-                // diagnostic entries this fallback; a real entry needs it at
-                // least as much, because a user is looking for that
-                // credential. The `filter` covers a zero-length `IconRef`,
-                // which yields `Some(&[])` and reaches the host as no image.
+                // not exist in the picker. #19 gave the diagnostic entries
+                // this fallback; a real entry needs it at least as much,
+                // because a user is looking for that credential. The
+                // `filter` covers a zero-length `IconRef`, which yields
+                // `Some(&[])` and reaches the host as no image.
                 icon: db
                     .icon_bytes(credential)
                     .filter(|bytes| !bytes.is_empty())
                     .unwrap_or(FALLBACK_ICON_PNG),
                 disclaimer: purpose.as_deref(),
-                fields,
+                fields: member.rows.clone(),
             });
         }
         emit_set(sets, &set_id, &members);
     }
-}
-
-/// The display fields for the claims a match discloses, as
-/// `(display name, display value)`.
-///
-/// Only the claims this match actually discloses. Showing every claim the
-/// credential holds would misrepresent the request the user is being asked
-/// to consent to.
-fn disclosed_fields(
-    credential: &siros_dc_matcher_core::db::Credential,
-    candidate: &siros_dcql::Candidate,
-) -> Vec<(String, String)> {
-    candidate
-        .claims
-        .iter()
-        .filter_map(|claim| {
-            credential.claims.iter().find(|c| {
-                c.path.iter().map(String::as_str).eq(claim
-                    .path
-                    .iter()
-                    .filter_map(siros_dcql::PathComponent::as_key))
-            })
-        })
-        .map(|stored| {
-            let value = stored.display_value.as_deref().unwrap_or(&stored.value);
-            (stored.display.clone(), value.to_owned())
-        })
-        .collect()
-}
-
-// ============================================================================
-// zkp_req rows
-// ============================================================================
-
-/// The longest row value emitted. The values are verifier-supplied strings, and
-/// a picker row is not the place for a paragraph of them.
-const ROW_MAX_CHARS: usize = 80;
-
-/// Said on every row, because every row is the request describing itself: the
-/// matcher has not checked the signature, so these are claims about what is
-/// being asked, not facts.
-const UNVERIFIED: &str = "(unverified request)";
-
-/// Picker rows for a planned `zkp_req` request: one per requested
-/// function, no claim fields.
-///
-/// Text comes from the unverified request, so each row says so. Opaque values
-/// (`config`, dates, `verifier_context`) are shown as given and truncated, and
-/// nothing is judged: whether the request is acceptable is the wallet's call.
-fn zkp_req_rows(plan: &Plan) -> Vec<(String, String)> {
-    plan.functions
-        .iter()
-        .map(|function| {
-            let (label, detail) = match &function.params {
-                Params::AgeCheck { ge, le, .. } => (
-                    "Age check",
-                    match (ge.as_deref(), le.as_deref()) {
-                        (Some(ge), Some(le)) => format!("born {ge} to {le}"),
-                        (Some(ge), None) => format!("born on or after {ge}"),
-                        (None, Some(le)) => format!("born on or before {le}"),
-                        (None, None) => String::new(),
-                    },
-                ),
-                Params::Pseudonym { config, .. } => (
-                    "Pseudonym",
-                    config
-                        .as_deref()
-                        .map(|c| format!("config {c}"))
-                        .unwrap_or_default(),
-                ),
-                Params::Unknown(_) => (function.function_id.as_str(), String::new()),
-            };
-            // Clip the detail, never the marker: the marker is the part that
-            // must survive.
-            let value = if detail.is_empty() {
-                UNVERIFIED.to_string()
-            } else {
-                format!(
-                    "{} {UNVERIFIED}",
-                    clip(&detail, ROW_MAX_CHARS - UNVERIFIED.len() - 1)
-                )
-            };
-            (clip(label, ROW_MAX_CHARS), value)
-        })
-        .collect()
-}
-
-/// At most `max` characters, ending in an ellipsis if it had to cut.
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    out.push('\u{2026}');
-    out
 }
 
 // ============================================================================
@@ -406,9 +268,8 @@ struct Diagnostics {
 impl Diagnostics {
     /// Emit one entry in its own set, `siros-debug-<kind>`, if enabled.
     ///
-    /// The message is a closure rather than a string so that composing it —
-    /// which for the no-request case means re-parsing the request JSON — costs
-    /// nothing on the production path, where diagnostics are off.
+    /// The message is a closure rather than a string so that composing it
+    /// costs nothing on the production path, where diagnostics are off.
     fn emit(&self, sets: &mut impl SetSink, kind: &str, message: impl FnOnce() -> String) {
         if !self.enabled {
             return;
@@ -457,7 +318,9 @@ mod tests {
 
     /// The committed golden blob - the same bytes `golden_blob.rs` in core
     /// guards - so this exercises the real decoder against the real encoder's
-    /// output, not a hand-built stand-in.
+    /// output, not a hand-built stand-in. The golden blob predates the
+    /// switch: no registration date, the retired profile shape. It is the
+    /// version-skew case, and the paths must complete on it too.
     fn golden_blob() -> Vec<u8> {
         std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -489,7 +352,7 @@ mod tests {
 
     fn mdl_request(claim: &str) -> String {
         format!(
-            r#"{{"requests":[{{"protocol":"openid4vp-v1-unsigned","data":{{"dcql_query":{{"credentials":[{{"id":"mdl","format":"mso_mdoc","meta":{{"doctype_value":"org.iso.18013.5.1.mDL"}},"claims":[{{"path":["org.iso.18013.5.1","{claim}"]}}]}}]}}}}}}]}}"#
+            r#"{{"requests":[{{"protocol":"openid4vp-v1-unsigned","data":{{"dcql_query":{{"credentials":[{{"id":"mdl","format":"mso_mdoc","meta":{{"doctype_value":"org.iso.18013.5.1.mDL"}},"claims":[{{"path":["org.iso.18013.5.1","{claim}"]}}]}}]}},"nonce":"n"}}}}]}}"#
         )
     }
 
@@ -532,8 +395,7 @@ mod tests {
     }
 
     /// Off is the production state, and it must cost nothing: the message
-    /// closure — which for the no-request case re-parses the request — is
-    /// never run.
+    /// closure is never run.
     #[test]
     fn disabled_diagnostics_never_compose_their_message() {
         let composed = Cell::new(false);
@@ -561,13 +423,15 @@ mod tests {
 
     fn zkp_req_request(query: serde_json::Value) -> String {
         serde_json::json!({"requests": [{"protocol": "openid4vp-v1-unsigned",
-            "data": {"dcql_query": {"credentials": [query]}}}]})
+            "data": {"dcql_query": {"credentials": [query]}, "nonce": "n"}}]})
         .to_string()
     }
 
-    /// The `zkp_req` branch, every way through: a match, no circuit,
-    /// an invalid plan, object `claims`, and ordinary claims on the format,
-    /// with diagnostics on and off.
+    /// The `zkp_req` branch, every way through: a match, no system, an
+    /// invalid query, object `claims`, and ordinary claims on the format,
+    /// with diagnostics on and off — on blobs that carry a registration
+    /// date and on the golden blob, which predates it and must fail
+    /// closed.
     #[test]
     fn run_completes_on_every_zkp_req_path() {
         let nym = "eu.europa.ec.eudi.nym_auth.1";
@@ -588,30 +452,6 @@ mod tests {
                     invoke(zkp_req_request(query.clone()).as_bytes(), &blob, "");
                 }
             }
-        }
-    }
-
-    #[test]
-    fn zkp_req_rows_say_they_are_unverified_and_are_bounded() {
-        let plan = siros_dc_matcher_core::zkp_req::plan(
-            &serde_json::json!({"id": "q", "format": "zkp_req", "meta": {"source_format": "mso_mdoc"},
-                "_req": [
-                    {"fn_id": "age_check", "return": "a", "params": {"ge": "2008-10-10", "le": "2013-10-09"}},
-                    {"fn_id": "pseudonym", "return": "n", "params": {"config": "c".repeat(500)}},
-                    {"fn_id": "mystery", "return": "m"},
-                    {"fn_id": "age_check", "return": "b"}]})
-            .to_string(),
-            None,
-        )
-        .unwrap();
-        let rows = zkp_req_rows(&plan);
-        assert_eq!(rows.len(), 4, "one row per function");
-        assert_eq!(rows[0].0, "Age check");
-        assert!(rows[0].1.starts_with("born 2008-10-10 to 2013-10-09"));
-        assert_eq!(rows[2], ("mystery".to_string(), UNVERIFIED.to_string()));
-        for (name, value) in &rows {
-            assert!(value.ends_with(UNVERIFIED), "{name}: {value}");
-            assert!(value.chars().count() <= ROW_MAX_CHARS, "{name}: {value}");
         }
     }
 }

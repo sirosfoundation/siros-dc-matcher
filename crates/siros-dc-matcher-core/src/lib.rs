@@ -1,9 +1,15 @@
-//! The parts of the matcher outside the DCQL engine and the WASM binary: the
-//! credential blob a wallet registers with the platform ([`db`]), the match
-//! profile and its evaluator ([`profile`], [`evaluator`]), the DC API request
-//! ([`request`]), purpose lines ([`purpose`]), and the `zkp_req` planner,
-//! response check, proof time and circuit capabilities ([`zkp_req`],
-//! [`zkp_req_response`], [`proof_time`], [`circuit_capabilities`]).
+//! The published half of the matcher: the credential blob a wallet registers
+//! with the platform ([`db`]), and the `zkp_req` planner, response check and
+//! proof time the verifier side consumes ([`zkp_req`], [`zkp_req_response`],
+//! [`proof_time`]).
+//!
+//! The matching semantics this crate used to carry — the match profile's
+//! rules, the evaluator behind them, the DC API request reader, the purpose
+//! lines — retired with the switch to the wallet core's presentation core:
+//! one matching implementation, `siros-presentation`'s K2 subset, run by the
+//! engine crate of this workspace over this crate's blob. The verifier-side
+//! trio stays because published verifier builds consume it from crates.io;
+//! the wallet core supersedes it only when the verifier migrates.
 
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
@@ -24,15 +30,10 @@
 )]
 
 pub mod base64url;
-pub mod circuit_capabilities;
 pub mod db;
 pub mod zkp_req;
 pub mod zkp_req_response;
 
-pub mod evaluator;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
-pub mod profile;
 pub mod proof_time;
-pub mod purpose;
-pub mod request;

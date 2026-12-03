@@ -69,9 +69,10 @@ structural resemblance to the oracle as a blocker.
 crate in this workspace. CI enforces this with `cargo publish --dry-run`; please
 do not work around it.
 
-Everything that ships inside the credential picker holds Rust 1.82:
+Everything that ships inside the credential picker holds Rust 1.94, the floor of the
+wallet-core engine the picker links since the presentation-engine switch:
 `siros-dcql`, `siros-dc-matcher-core`, `siros-dc-matcher-wasm`,
-`android-credman-sys` and `android-credman`. The MSRV job checks them on 1.82,
+`android-credman-sys` and `android-credman`. The MSRV job checks them on 1.94,
 for the host and for `wasm32-wasip1`.
 
 `siros-dc-matcher-ffi` and `-testhost` declare 1.88 in their own manifests —

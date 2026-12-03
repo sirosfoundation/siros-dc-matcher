@@ -32,6 +32,7 @@ fn signed_request_object() -> String {
     json!({
         "client_id": "x509_san_dns:verifier.example",
         "response_mode": "dc_api.jwt",
+        "response_type": "vp_token",
         "nonce": "n-0S6_WzA2Mj",
         "expected_origins": ["https://verifier.example.org"],
         "dcql_query": {"credentials": [{
@@ -60,7 +61,9 @@ fn a_signed_request_produces_an_entry() {
         "{}.{}.{}",
         b64(br#"{"alg":"ES256","typ":"oauth-authz-req+jwt"}"#),
         b64(signed_request_object().as_bytes()),
-        b64(b"signature")
+        // 64 bytes, the ES256 signature length: the picker checks the shape
+        // and verifies nothing.
+        b64(&[0u8; 64])
     );
 
     let captured = invoke(
@@ -77,14 +80,26 @@ fn a_signed_request_produces_an_entry() {
     );
 }
 
-/// The multisigned shape reaches the same place by a different member.
+/// The multisigned shape reaches the same place by a different member: the
+/// signers' protected headers name the client (the payload carries no
+/// `client_id` — a multisigned request that does is refused), and the
+/// first signature that qualifies signs it.
 #[test]
 fn a_multisigned_request_produces_an_entry() {
+    let mut payload = serde_json::from_str::<Value>(&signed_request_object()).expect("json");
+    payload
+        .as_object_mut()
+        .expect("the payload is an object")
+        .remove("client_id");
     let data = json!({"request": {
-        "payload": b64(signed_request_object().as_bytes()),
+        "payload": b64(payload.to_string().as_bytes()),
         "signatures": [{
-            "protected": b64(br#"{"alg":"ES256"}"#),
-            "signature": b64(b"signature")
+            "protected": b64(json!({
+                "alg": "ES256",
+                "typ": "oauth-authz-req+jwt",
+                "client_id": "x509_san_dns:verifier.example",
+            }).to_string().as_bytes()),
+            "signature": b64(&[0u8; 64])
         }]
     }});
 

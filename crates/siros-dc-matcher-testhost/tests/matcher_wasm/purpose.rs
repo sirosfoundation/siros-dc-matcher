@@ -6,15 +6,20 @@ use super::*;
 fn request_with_purpose(purpose: Value) -> Vec<u8> {
     json!({"requests": [{
         "protocol": "openid4vp-v1-unsigned",
-        "data": {"dcql_query": {
-            "credentials": [{
-                "id": "q1",
-                "format": "mso_mdoc",
-                "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
-                "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]
-            }],
-            "credential_sets": [{"options": [["q1"]], "purpose": purpose}]
-        }}
+        "data": {
+            "dcql_query": {
+                "credentials": [{
+                    "id": "q1",
+                    "format": "mso_mdoc",
+                    "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
+                    "claims": [{"path": ["org.iso.18013.5.1", "age_over_18"]}]
+                }],
+                "credential_sets": [{"options": [["q1"]], "purpose": purpose}]
+            },
+            "nonce": "n",
+            "response_type": "vp_token",
+            "response_mode": "dc_api",
+        }
     }]})
     .to_string()
     .into_bytes()

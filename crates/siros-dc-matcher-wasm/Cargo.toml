@@ -16,7 +16,7 @@ path = "src/main.rs"
 [dependencies]
 android-credman = { workspace = true }
 siros-dc-matcher-core = { workspace = true }
-siros-dcql = { workspace = true }
+siros-dc-matcher-engine = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

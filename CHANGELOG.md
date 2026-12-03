@@ -1,13 +1,92 @@
 # Changelog
 
-Notable changes to the matcher, its AAR/XCFramework, and the `siros-dcql`
-crate. The crate keeps [its own changelog](crates/siros-dcql/CHANGELOG.md),
-because it is published to crates.io and versioned independently of this
-repository.
+Notable changes to the matcher and its AAR/XCFramework. `siros-dcql` moved
+home with the presentation-engine switch below: the wallet-core repository
+owns and publishes the crate, and this repository consumes it.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Entries are reconstructed from git history for releases made before this file
 existed.
+
+## Unreleased — the presentation-engine switch
+
+**Breaking.** The matcher's matching semantics became the wallet core's: the
+in-repo evaluator, match profile, protocol dispatch and purpose lines retired,
+replaced by `siros-wallet-core`'s presentation core — `siros-presentation`'s
+no-`wallet` K2 subset, the one the credential picker is specified to run —
+assembled over this repository's registered blob by the new
+`siros-dc-matcher-engine` crate. One matching implementation for every
+platform (the picker, the SDKs, the wallet); the specification's semantics
+carried once. `matcher.wasm` is 308,574 bytes against a raised 317,440-byte
+(310 KiB) budget. The vector set digest is unchanged:
+`9f482d7a3fb87cb1381d0dfb7a2fc396b6cd3c1eba97c5d76f44e47142b751ac`.
+
+### Removed
+
+- `siros-dc-matcher-core`'s `evaluator`, `profile`, `purpose`, `request` and
+  `circuit_capabilities` modules, and the `siros-dcql` fork this workspace
+  carried: all of it superseded by the wallet core (architecture §7,
+  "Ownership of existing code"). The published `siros-dc-matcher-core` keeps
+  the verifier-side trio — `zkp_req`, `zkp_req_response`, `proof_time` — that
+  published verifier builds consume; the wallet core supersedes those when
+  the verifier migrates.
+- The mdoc ZK path (`mso_mdoc_zk`): retired with the wallet core's
+  architecture. A request for the format matches nothing; `add_zk_system` on
+  the builder still records the registration, so an SDK that calls it still
+  builds.
+- The `zkp_req` registration parameters — `system_id`, `functions`,
+  `credential_type`, `capabilities` — and the plan JSON the matched metadata
+  carried: the nym_auth systems in code know their circuits and their
+  functions (N5), and the wallet re-plans from its own intake, resolving the
+  entry's `pick` payload (`Planned::picked` in the wallet core). The
+  `zkp_req_plan` FFI entry point is unchanged.
+
+### Changed
+
+- **The blob: version 2.** The match profile lost its rule fields (the rules
+  became code; an older matcher reading a version-2 blob would apply its
+  defaults to a registration that no longer carries them, declining
+  everything with nothing said), and the blob gained `registered` — the
+  registration's proof date, stamped by the builder on the device — and the
+  per-credential wallet-state `credentialId`/`instanceId` the pick names
+  (K3). A version-1 blob still decodes and still matches claims; it offers no
+  `zkp_req` credential (a proof's age bounds need a date the old blob does
+  not carry: fail closed) and its picks do not round-trip.
+- **The request shape is the wallet core's.** `nonce` and `response_type:
+  "vp_token"` are required; the signed protocols' Request Objects carry the
+  `typ: oauth-authz-req+jwt` header; the ES256 signature is 64 bytes in
+  shape, verified never by the picker (intake verifies at selection); a
+  multisigned request's client identifier is in the signers' protected
+  headers, never the payload. Requests that predate these rules are refused
+  with the reader's own reasons.
+- **`zkp_req` follows nym_auth rulebook 0.5.** The verifier must send both
+  `zkp_req` lists in `client_metadata` (§1.2); the nym policy (signed,
+  encrypted mode, the verifier's Client Identifier) applies; the query's
+  parameters follow the catalogue (`range`'s grammar, `ver`, `prf`); a bare
+  DCQL query refuses `zkp_req` — the policy reads the envelope a bare query
+  does not carry.
+- The purpose line, the proof-statement rows and the failure codes come from
+  the wallet core (`siros-display`): same wording, one source.
+- The MSRV of everything inside the picker is 1.94, the wallet core's floor
+  (the retired evaluator's 1.82 died with it).
+- `siros-dcql` is the wallet core's crate now: published from its repository,
+  consumed here git-pinned through the workspace's `[patch.crates-io]`. The
+  semver and publishable CI jobs for it moved with it.
+
+### Added
+
+- `siros-dc-matcher-engine`: the picker's matching engine — the wallet core's
+  K2 subset over the registered blob, one decision model both shells render
+  (the wasm binary's picker entries and the FFI's match outcome). Never
+  published: a published crate cannot depend on git sources.
+- The entry metadata carries `pick` — `{"offer", "query", "credential"}`, the
+  K3 payload the wallet's re-plan resolves — and `position`, beside the
+  contract the wallet app already reads (`matcher`, `protocol`, `query_id`,
+  `credential_id`, `capabilities`, `claims`, `zkp_req`, `verified_origin`,
+  `combinations_dropped`, `combinations_dropped_is_exact`).
+- `FfiCredential` carries the wallet-state `credentialId`/`instanceId`.
+- The binary's `data` JSON for `zkp_req` names the system in code
+  (`urn:circuits:…`), its backend and the chosen option.
 
 ## v0.12.0 — 2026-11-01
 
