@@ -11,7 +11,7 @@ existed.
 ## Unreleased — algorithm range (#63)
 
 Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.
-`matcher.wasm` is 324,640 bytes against a raised 327,680-byte (320 KiB)
+`matcher.wasm` is 325,161 bytes against a raised 327,680-byte (320 KiB)
 budget.
 
 ### Changed
@@ -24,7 +24,11 @@ budget.
   picker does not link.
 - A `zkp_req` candidate is offered only when a system has a circuit for its
   issuer and device curves (the circuit catalog's pair); a credential without
-  registered curves is offered no proof (`zkp_curves_unknown`).
+  registered curves is offered no proof (`zkp_curves_unknown`). A credential
+  that registers no algorithm at all reads as ES256 on P-256 for both keys:
+  a temporary transition default, removed once both SDKs call
+  `set_algorithms` (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
+  https://github.com/sirosfoundation/siros-sdk-swift/issues/330).
 
 ### Added
 

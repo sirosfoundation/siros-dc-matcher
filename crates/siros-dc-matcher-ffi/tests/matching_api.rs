@@ -718,8 +718,17 @@ fn the_registered_algorithms_meet_the_verifiers_lists() {
     assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-51])));
     assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-35])));
     assert!(!satisfiable(pid_blob(Some(es384)), json!([-9])));
-    // No algorithms registered: refused by a verifier that lists some.
-    assert!(!satisfiable(pid_blob(None), json!([-9])));
+    // No algorithms registered: the TEMPORARY transition default reads it
+    // as ESP256 on P-256 — an ES256 list matches, an ES384-only one does
+    // not (siros-sdk-kotlin#474, siros-sdk-swift#330).
+    assert!(satisfiable(pid_blob(None), json!([-9])));
+    assert!(!satisfiable(pid_blob(None), json!([-51])));
+    // A partial registration is not defaulted.
+    let partial = FfiAlgorithms {
+        issuer_crv: Some("P-256".into()),
+        ..FfiAlgorithms::default()
+    };
+    assert!(!satisfiable(pid_blob(Some(partial)), json!([-9])));
 }
 
 /// Algorithms set for a credential that was never added are an error, not
@@ -735,8 +744,9 @@ fn algorithms_for_an_unknown_credential_are_refused() {
 }
 
 /// A mixed pair — a P-384 issuer with a P-256 device key — has no circuit
-/// among the systems in code, so it is offered no proof; unregistered
-/// curves are refused, not assumed P-256.
+/// among the systems in code, so it is offered no proof. Nothing registered
+/// reads as P-256 for both keys (the TEMPORARY transition default); a
+/// partial registration is refused.
 #[test]
 fn zk_eligibility_follows_the_catalog_curves() {
     let mixed = FfiAlgorithms {
@@ -752,5 +762,12 @@ fn zk_eligibility_follows_the_catalog_curves() {
         nym_request(nym_query()),
     )
     .expect("matched");
+    assert!(out.satisfiable);
+    let partial = FfiAlgorithms {
+        holder_crv: Some("P-256".into()),
+        ..FfiAlgorithms::default()
+    };
+    let out =
+        match_dc_api_request(nym_blob_with(partial), nym_request(nym_query())).expect("matched");
     assert!(!out.satisfiable);
 }

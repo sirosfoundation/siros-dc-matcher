@@ -170,8 +170,14 @@ pub struct Credential {
     /// in decimal (`-7`).
     ///
     /// The matcher compares it with the verifier's `sd-jwt_alg_values` or
-    /// `issuerauth_alg_values` (OpenID4VP 1.0, Appendix B). A credential
-    /// without one is refused by a verifier that sends such a list.
+    /// `issuerauth_alg_values` (OpenID4VP 1.0, Appendix B).
+    ///
+    /// A credential that registers none of the four algorithm fields reads
+    /// as ES256 on P-256 for both keys: a TEMPORARY transition default,
+    /// removed once both SDKs register them
+    /// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
+    /// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). A
+    /// partial registration is not defaulted, and refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer_alg: Option<String>,
     /// The curve of the issuer's key, by its JOSE `crv` name (`P-256`;
@@ -185,8 +191,8 @@ pub struct Credential {
     /// COSE values in decimal for an mdoc's DeviceSignature.
     ///
     /// Compared with the verifier's `kb-jwt_alg_values` or
-    /// `deviceauth_alg_values`. Empty: refused by a verifier that sends such
-    /// a list.
+    /// `deviceauth_alg_values`. Empty while another field is set: refused by
+    /// a verifier that sends such a list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holder_algs: Vec<String>,
     /// The curve of the holder key, named as [`issuer_crv`]: the device

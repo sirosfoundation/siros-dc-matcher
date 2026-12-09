@@ -139,9 +139,13 @@ pub struct FfiCredential {
 /// A verifier that lists the algorithms it accepts (OpenID4VP 1.0,
 /// Appendix B: `sd-jwt_alg_values`, `kb-jwt_alg_values`,
 /// `issuerauth_alg_values`, `deviceauth_alg_values`) is offered the
-/// credential only when they include these. A credential without them is
-/// not offered to such a verifier, and is offered no `zkp_req` proof: the
-/// circuit catalog pairs the issuer and device curves.
+/// credential only when they include these, and a `zkp_req` proof needs a
+/// circuit for the issuer and device curves.
+///
+/// A credential with no `set_algorithms` call reads as ES256 on P-256 for
+/// both keys: a TEMPORARY transition default, removed once both SDKs call
+/// it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
+/// not defaulted, and refuses.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FfiAlgorithms {
     /// The `alg` of the issuer's signature.

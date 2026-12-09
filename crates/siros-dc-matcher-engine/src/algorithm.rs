@@ -334,6 +334,62 @@ fn accepts(listed: Identifier<'_>, carried: Identifier<'_>, crv: Option<&str>) -
             .is_some_and(|row| carried.on_curve(crv) == Some(row))
 }
 
+/// The signature algorithms of a registered credential, as the checks read
+/// them: what the wallet registered, or the transition default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Algorithms<'a> {
+    /// The `alg` of the issuer's signature.
+    pub issuer_alg: Option<&'a str>,
+    /// The curve of the issuer's key.
+    pub issuer_crv: Option<&'a str>,
+    /// The `alg` values the holder key signs the holder binding with.
+    pub holder_algs: Vec<&'a str>,
+    /// The curve of the holder key.
+    pub holder_crv: Option<&'a str>,
+}
+
+impl<'a> Algorithms<'a> {
+    /// The algorithms of `credential`.
+    ///
+    /// **TEMPORARY transition default.** A credential that registered no
+    /// algorithm at all — none of the four fields — reads as ESP256 on
+    /// P-256 for the issuer and the holder key, in its format's identifiers
+    /// (COSE `-7` for an mdoc, JOSE `ES256` for an SD-JWT VC), as
+    /// go-zk-circuits' catalog treats an entry without algorithms. It is
+    /// removed once both SDKs call `set_algorithms`
+    /// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
+    /// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). A
+    /// registration with any field set is read as registered: a partial or
+    /// malformed one refuses.
+    #[must_use]
+    pub fn of(credential: &'a Credential) -> Self {
+        let registered = Self {
+            issuer_alg: credential.issuer_alg.as_deref(),
+            issuer_crv: credential.issuer_crv.as_deref(),
+            holder_algs: credential.holder_algs.iter().map(String::as_str).collect(),
+            holder_crv: credential.holder_crv.as_deref(),
+        };
+        if registered.issuer_alg.is_some()
+            || registered.issuer_crv.is_some()
+            || !registered.holder_algs.is_empty()
+            || registered.holder_crv.is_some()
+        {
+            return registered;
+        }
+        let es256 = match credential.format.as_str() {
+            "mso_mdoc" => "-7",
+            "dc+sd-jwt" | "vc+sd-jwt" => "ES256",
+            _ => return registered,
+        };
+        Self {
+            issuer_alg: Some(es256),
+            issuer_crv: Some("P-256"),
+            holder_algs: vec![es256],
+            holder_crv: Some("P-256"),
+        }
+    }
+}
+
 /// Whether `credential` meets the algorithm constraints `client_metadata`
 /// sets for the format of `query`.
 ///
@@ -343,7 +399,7 @@ fn accepts(listed: Identifier<'_>, carried: Identifier<'_>, crv: Option<&str>) -
 pub fn check(
     client_metadata: Option<&Value>,
     query: &CredentialQuery,
-    credential: &Credential,
+    credential: &Algorithms<'_>,
 ) -> Result<(), Refusal> {
     let Some(rules) = FormatRules::of(query.format().as_str()) else {
         return Ok(());
@@ -360,10 +416,9 @@ pub fn check(
     if let Some(listed) = issuer {
         let carried = credential
             .issuer_alg
-            .as_deref()
             .and_then(|text| rules.identifier(text))
             .ok_or(Refusal::IssuerUnknown)?;
-        let crv = credential.issuer_crv.as_deref();
+        let crv = credential.issuer_crv;
         if !listed
             .iter()
             .filter_map(|value| rules.listed(value))
@@ -377,11 +432,11 @@ pub fn check(
     // holder key; an mdoc always carries its device authentication.
     let binds = rules.cose || query.holder_binding() == HolderBinding::Required;
     if let (Some(listed), true) = (holder, binds) {
-        let crv = credential.holder_crv.as_deref();
+        let crv = credential.holder_crv;
         let carried: Vec<Identifier<'_>> = credential
             .holder_algs
             .iter()
-            .filter_map(|text| rules.identifier(text))
+            .filter_map(|&text| rules.identifier(text))
             .collect();
         if carried.is_empty() {
             return Err(Refusal::HolderUnknown);
@@ -402,15 +457,15 @@ pub fn check(
 /// fully-specified identifiers among `holder_algs` name. `None` when there is
 /// none, or when they name more than one.
 #[must_use]
-pub fn holder_curve(credential: &Credential) -> Option<&str> {
-    if let Some(crv) = credential.holder_crv.as_deref() {
+pub fn holder_curve<'a>(format: &str, credential: &Algorithms<'a>) -> Option<&'a str> {
+    if let Some(crv) = credential.holder_crv {
         return Some(crv);
     }
-    let rules = FormatRules::of(&credential.format)?;
+    let rules = FormatRules::of(format)?;
     let mut named = credential
         .holder_algs
         .iter()
-        .filter_map(|text| rules.identifier(text)?.fully_specified()?.crv);
+        .filter_map(|&text| rules.identifier(text)?.fully_specified()?.crv);
     let first = named.next()?;
     named.all(|crv| crv == first).then_some(first)
 }

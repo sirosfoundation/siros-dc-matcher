@@ -431,9 +431,12 @@ fn zk_eligibility_follows_the_catalog_curves() {
         (p384, p256, Some("zkp_no_circuit_for_curves")),
         (p256, p384, Some("zkp_no_circuit_for_curves")),
         (p384, p384, Some("zkp_no_circuit_for_curves")),
-        // Unregistered curves are refused, not assumed P-256.
+        // A partial registration is refused, not completed with P-256.
         (None, p256, Some("zkp_curves_unknown")),
         (p256, None, Some("zkp_curves_unknown")),
+        // Nothing registered: the TEMPORARY transition default, ESP256 on
+        // P-256 for both keys (see `algorithm::Algorithms::of`).
+        (None, None, None),
         // The wallet core's ZK path reads IssuerAuth headers -7 and -35
         // only: a fully-specified -9 header is offered no proof.
         (Some(("-9", "P-256")), p256, Some("zkp_curves_unknown")),
@@ -514,5 +517,92 @@ fn an_offer_beyond_the_wallets_cap_is_not_offered() {
     assert_eq!(
         declined(&licences(33), &request).as_deref(),
         Some("offer_beyond_wallet_cap")
+    );
+}
+
+// --- the TEMPORARY transition default -----------------------------------
+//
+// A credential that registered no algorithm reads as ESP256 on P-256 for
+// the issuer and the holder key, until both SDKs call `set_algorithms`
+// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
+// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). Remove
+// these tests with the default.
+
+/// With nothing registered, ES256 lists match and an ES384-only list does
+/// not: the default is ES256, never "anything".
+#[test]
+fn an_unregistered_mdoc_reads_as_es256() {
+    let db = wallet(Vec::new());
+    assert!(db.credentials[0].issuer_alg.is_none() && db.credentials[0].holder_algs.is_empty());
+    for (issuer, device, expected) in [
+        (json!([-7]), json!([-7]), None),
+        (json!([-9]), json!([-9]), None),
+        (
+            json!([-51]),
+            json!([-7]),
+            Some("issuer_algorithm_not_accepted"),
+        ),
+        (
+            json!([-7]),
+            json!([-35, -51]),
+            Some("holder_algorithm_not_accepted"),
+        ),
+    ] {
+        let request = unsigned_with(mdl_query(), mdoc_lists(issuer.clone(), device.clone()));
+        assert_eq!(
+            declined(&db, &request).as_deref(),
+            expected,
+            "{issuer} / {device}"
+        );
+    }
+}
+
+/// The same for an SD-JWT VC, against B.3.4's example lists and an
+/// ES384-only verifier.
+#[test]
+fn an_unregistered_sd_jwt_reads_as_es256() {
+    let db = pid_with(None, &[]);
+    let lists = |issuer: Value, holder: Value| {
+        json!({"vp_formats_supported": {"dc+sd-jwt": {
+            "sd-jwt_alg_values": issuer, "kb-jwt_alg_values": holder,
+        }}})
+    };
+    let example = unsigned_with(
+        pid_query(),
+        lists(json!(["ES256", "ES384"]), json!(["ES256", "ES384"])),
+    );
+    assert_eq!(declined(&db, &example), None);
+    let es384 = unsigned_with(pid_query(), lists(json!(["ES384"]), json!(["ES384"])));
+    assert_eq!(
+        declined(&db, &es384).as_deref(),
+        Some("issuer_algorithm_not_accepted")
+    );
+}
+
+/// The default applies only when nothing is registered: a partial
+/// registration is read as registered, and refuses where it falls short.
+#[test]
+fn a_partial_registration_is_not_defaulted() {
+    let request = unsigned_with(mdl_query(), mdoc_lists(json!([-7]), json!([-7])));
+    let mut curve_only = wallet(Vec::new());
+    curve_only.credentials[0].issuer_crv = Some("P-256".into());
+    assert_eq!(
+        declined(&curve_only, &request).as_deref(),
+        Some("issuer_algorithm_unknown")
+    );
+    let mut issuer_only = wallet(Vec::new());
+    issuer_only.credentials[0].issuer_alg = Some("-7".into());
+    issuer_only.credentials[0].issuer_crv = Some("P-256".into());
+    assert_eq!(
+        declined(&issuer_only, &request).as_deref(),
+        Some("holder_algorithm_unknown")
+    );
+    // A malformed registration refuses too: a COSE value that is no integer.
+    let mut malformed = wallet(Vec::new());
+    malformed.credentials[0].issuer_alg = Some("ES256".into());
+    malformed.credentials[0].holder_algs = vec!["-7".into()];
+    assert_eq!(
+        declined(&malformed, &request).as_deref(),
+        Some("issuer_algorithm_unknown")
     );
 }
