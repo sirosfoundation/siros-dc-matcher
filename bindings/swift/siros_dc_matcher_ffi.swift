@@ -585,9 +585,16 @@ public protocol SirosBlobBuilderProtocol : AnyObject {
      *
      * `UnknownIcon` when a credential names an icon that was never added — a
      * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `Encoding` if serialisation fails.
+     * with nothing said. `UnknownCredential` when algorithms were set for a
+     * credential that was never added. `Encoding` if serialisation fails.
      */
     func build() throws  -> Data
+    
+    /**
+     * Set the signature algorithms of the credential added with `id`; see
+     * [`FfiAlgorithms`]. A second call for the same id replaces the first.
+     */
+    func setAlgorithms(id: String, algorithms: FfiAlgorithms) 
     
     /**
      * Put matcher diagnostics into entry metadata.
@@ -749,13 +756,26 @@ open func addZkpReqSystem(capability: FfiCapability) {try! rustCall() {
      *
      * `UnknownIcon` when a credential names an icon that was never added — a
      * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `Encoding` if serialisation fails.
+     * with nothing said. `UnknownCredential` when algorithms were set for a
+     * credential that was never added. `Encoding` if serialisation fails.
      */
 open func build()throws  -> Data {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeBlobError.lift) {
     uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_build(self.uniffiClonePointer(),$0
     )
 })
+}
+    
+    /**
+     * Set the signature algorithms of the credential added with `id`; see
+     * [`FfiAlgorithms`]. A second call for the same id replaces the first.
+     */
+open func setAlgorithms(id: String, algorithms: FfiAlgorithms) {try! rustCall() {
+    uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_algorithms(self.uniffiClonePointer(),
+        FfiConverterString.lower(id),
+        FfiConverterTypeFfiAlgorithms.lower(algorithms),$0
+    )
+}
 }
     
     /**
@@ -823,6 +843,133 @@ public func FfiConverterTypeSirosBlobBuilder_lift(_ pointer: UnsafeMutableRawPoi
 #endif
 public func FfiConverterTypeSirosBlobBuilder_lower(_ value: SirosBlobBuilder) -> UnsafeMutableRawPointer {
     return FfiConverterTypeSirosBlobBuilder.lower(value)
+}
+
+
+/**
+ * The signature algorithms of one credential: its issuer's, and those its
+ * holder key signs the holder binding with.
+ *
+ * Each `alg` is written as the signature's header carries it, in the
+ * registry of the credential's format: the JOSE name for an SD-JWT VC
+ * (`ES256`, `ES384`, `Ed25519`), the COSE value in decimal for an mdoc
+ * (`-7`, `-35`). Each curve is the JOSE `crv` name (`P-256`, `P-384`), or the
+ * COSE name where JOSE has none (`brainpoolP256r1`).
+ *
+ * A verifier that lists the algorithms it accepts (OpenID4VP 1.0,
+ * Appendix B: `sd-jwt_alg_values`, `kb-jwt_alg_values`,
+ * `issuerauth_alg_values`, `deviceauth_alg_values`) is offered the
+ * credential only when they include these, and a `zkp_req` proof needs a
+ * circuit for the issuer and device curves.
+ *
+ * A credential with no `set_algorithms` call reads as ES256 on P-256 for
+ * both keys: a TEMPORARY transition default, removed once both SDKs call
+ * it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
+ * not defaulted, and refuses.
+ */
+public struct FfiAlgorithms {
+    /**
+     * The `alg` of the issuer's signature.
+     */
+    public var issuerAlg: String?
+    /**
+     * The curve of the issuer's key.
+     */
+    public var issuerCrv: String?
+    /**
+     * The `alg` values the wallet signs the holder binding with.
+     */
+    public var holderAlgs: [String]
+    /**
+     * The curve of the holder key.
+     */
+    public var holderCrv: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The `alg` of the issuer's signature.
+         */issuerAlg: String?, 
+        /**
+         * The curve of the issuer's key.
+         */issuerCrv: String?, 
+        /**
+         * The `alg` values the wallet signs the holder binding with.
+         */holderAlgs: [String], 
+        /**
+         * The curve of the holder key.
+         */holderCrv: String?) {
+        self.issuerAlg = issuerAlg
+        self.issuerCrv = issuerCrv
+        self.holderAlgs = holderAlgs
+        self.holderCrv = holderCrv
+    }
+}
+
+
+
+extension FfiAlgorithms: Equatable, Hashable {
+    public static func ==(lhs: FfiAlgorithms, rhs: FfiAlgorithms) -> Bool {
+        if lhs.issuerAlg != rhs.issuerAlg {
+            return false
+        }
+        if lhs.issuerCrv != rhs.issuerCrv {
+            return false
+        }
+        if lhs.holderAlgs != rhs.holderAlgs {
+            return false
+        }
+        if lhs.holderCrv != rhs.holderCrv {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(issuerAlg)
+        hasher.combine(issuerCrv)
+        hasher.combine(holderAlgs)
+        hasher.combine(holderCrv)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiAlgorithms: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiAlgorithms {
+        return
+            try FfiAlgorithms(
+                issuerAlg: FfiConverterOptionString.read(from: &buf), 
+                issuerCrv: FfiConverterOptionString.read(from: &buf), 
+                holderAlgs: FfiConverterSequenceString.read(from: &buf), 
+                holderCrv: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiAlgorithms, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.issuerAlg, into: &buf)
+        FfiConverterOptionString.write(value.issuerCrv, into: &buf)
+        FfiConverterSequenceString.write(value.holderAlgs, into: &buf)
+        FfiConverterOptionString.write(value.holderCrv, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAlgorithms_lift(_ buf: RustBuffer) throws -> FfiAlgorithms {
+    return try FfiConverterTypeFfiAlgorithms.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiAlgorithms_lower(_ value: FfiAlgorithms) -> RustBuffer {
+    return FfiConverterTypeFfiAlgorithms.lower(value)
 }
 
 
@@ -1791,6 +1938,14 @@ public enum BlobError {
          * The icon it asked for.
          */iconId: String
     )
+    /**
+     * Algorithms were set for a credential that was never added.
+     */
+    case UnknownCredential(
+        /**
+         * The id the algorithms named.
+         */credentialId: String
+    )
 }
 
 
@@ -1814,6 +1969,9 @@ public struct FfiConverterTypeBlobError: FfiConverterRustBuffer {
             credentialId: try FfiConverterString.read(from: &buf), 
             iconId: try FfiConverterString.read(from: &buf)
             )
+        case 3: return .UnknownCredential(
+            credentialId: try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -1835,6 +1993,11 @@ public struct FfiConverterTypeBlobError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
             FfiConverterString.write(credentialId, into: &buf)
             FfiConverterString.write(iconId, into: &buf)
+            
+        
+        case let .UnknownCredential(credentialId):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(credentialId, into: &buf)
             
         }
     }
@@ -2392,7 +2555,10 @@ private var initializationResult: InitializationResult = {
     if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 62909) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 43215) {
+    if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 4173) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_algorithms() != 28687) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_debug() != 60199) {

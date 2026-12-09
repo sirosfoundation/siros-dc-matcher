@@ -148,3 +148,70 @@ fn the_binary_falls_through_to_a_protocol_it_can_read() {
         "the unsigned entry should have been answered"
     );
 }
+
+/// A compact JWS under the header `alg`, with a signature of
+/// `signature_len` bytes, over `payload`.
+fn jws(alg: &str, signature_len: usize, payload: &str) -> String {
+    format!(
+        "{}.{}.{}",
+        b64(json!({"alg": alg, "typ": "oauth-authz-req+jwt"})
+            .to_string()
+            .as_bytes()),
+        b64(payload.as_bytes()),
+        b64(&vec![0u8; signature_len])
+    )
+}
+
+/// An ES384 Request Object produces an entry: its signature is the 96 bytes
+/// of a P-384 `r ‖ s`.
+#[test]
+fn an_es384_signed_request_produces_an_entry() {
+    let request = jws("ES384", 96, &signed_request_object());
+    let captured = invoke(
+        &wallet(None),
+        envelope("openid4vp-v1-signed", json!({"request": request})),
+    );
+    assert_eq!(captured.sets, vec![("siros-0".to_string(), 1)]);
+}
+
+/// An `alg` the wallet core refuses — or an ES384 header over a 64-byte
+/// signature — emits nothing and does not trap.
+#[test]
+fn a_refused_algorithm_emits_nothing_without_trapping() {
+    for (alg, len) in [
+        ("ES384", 64),
+        ("ES512", 132),
+        ("Ed25519", 64),
+        ("ML-DSA-44", 2420),
+    ] {
+        let request = jws(alg, len, &signed_request_object());
+        let captured = invoke(
+            &wallet(None),
+            envelope("openid4vp-v1-signed", json!({"request": request})),
+        );
+        assert!(captured.sets.is_empty(), "{alg} / {len}");
+    }
+}
+
+/// The verifier's `issuerauth_alg_values` reach the binary's decision: the
+/// credential is offered for a list holding its algorithm and refused for
+/// one that does not (OpenID4VP 1.0, B.2.2).
+#[test]
+fn the_verifiers_algorithm_lists_decide_in_the_binary() {
+    let mut db = wallet(None);
+    db.credentials[0].issuer_alg = Some("-35".into());
+    db.credentials[0].issuer_crv = Some("P-384".into());
+    db.credentials[0].holder_algs = vec!["-7".into()];
+    db.credentials[0].holder_crv = Some("P-256".into());
+    let with_list = |listed: Value| {
+        let mut object: Value = serde_json::from_str(&signed_request_object()).expect("json");
+        object["client_metadata"]["vp_formats_supported"] =
+            json!({"mso_mdoc": {"issuerauth_alg_values": listed}});
+        let request = jws("ES384", 96, &object.to_string());
+        envelope("openid4vp-v1-signed", json!({"request": request}))
+    };
+    let offered = invoke(&db, with_list(json!([-51])));
+    assert_eq!(offered.sets, vec![("siros-0".to_string(), 1)]);
+    let refused = invoke(&db, with_list(json!([-9])));
+    assert!(refused.sets.is_empty());
+}

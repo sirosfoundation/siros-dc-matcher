@@ -12,14 +12,16 @@ use siros_codec::date::Date;
 use siros_credential::Instance;
 use siros_dc_matcher_core::db::{Capability, CredentialDatabase, ZKP_REQ_CAPABILITY};
 use siros_dcql::{CredentialQuery, DcqlQuery};
-use siros_display::{proof, purpose};
+use siros_display::{proof, purpose, Locale};
 use siros_oid4vp::{RequestSignature, TransactionDataItem, UnverifiedRequest};
-use siros_presentation::{Answer, Asked, Matching, OfferIndex, Offers, Pick};
+use siros_presentation::{Answer, Asked, Matching, Offer, OfferIndex, Offers, Pick};
 use siros_transaction_data::Channel;
+use siros_zkp_catalogues::curve::{CircuitCurves, Curve};
 use siros_zkp_catalogues::policy::{self, PolicyRule, RequestRefusal};
 use siros_zkp_catalogues::system::NymAuthSystem;
 use siros_zkp_catalogues::verifier_id::VerifierIdForm;
 
+use crate::algorithm;
 use crate::projection::Registered;
 
 /// The protocols the engine reads, in code (R-G8: the retired match
@@ -31,11 +33,36 @@ const REGISTERED: [&str; 3] = [
     "openid4vp-v1-multisigned",
 ];
 
-/// Why a `zkp_req` candidate answered no choice: the query offered none,
-/// which the matching reads as "this credential proves nothing here".
+/// Why a `zkp_req` candidate answered no choice, which the matching reads
+/// as "this credential proves nothing here".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the zkp_req query offered no choice")]
-pub struct NoChoice;
+pub enum NoChoice {
+    /// The query offered no choice.
+    #[error("the zkp_req query offered no choice")]
+    Offered,
+    /// The credential registered no issuer or no holder-key curve the
+    /// circuit catalog names: its circuit cannot be chosen, and none is
+    /// assumed.
+    #[error("the credential registered no issuer and device curves a circuit names")]
+    CurvesUnknown,
+    /// No offered system has a circuit for the credential's pair of issuer
+    /// and device curves (the circuit catalog's `issuer_curve` and
+    /// `device_curve`).
+    #[error("no offered system has a circuit for the credential's issuer and device curves")]
+    NoCircuit,
+}
+
+impl NoChoice {
+    /// A stable identifier, for the debug entry.
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Offered => "zkp_no_choice",
+            Self::CurvesUnknown => "zkp_curves_unknown",
+            Self::NoCircuit => "zkp_no_circuit_for_curves",
+        }
+    }
+}
 
 /// How the engine read the request: a decision, or why there is none.
 #[derive(Debug, Clone, PartialEq)]
@@ -187,7 +214,14 @@ pub fn decide_dc_api(db: &CredentialDatabase, request: &[u8]) -> Read {
     let signed = found.signature() == RequestSignature::Signed;
     let asked = Asked::of(&found);
     let policy = policy::admitted(&found, VerifierIdForm::X509SanDns).map(|_| ());
-    Read::Decided(run(db, protocol, signed, asked, policy))
+    Read::Decided(run(
+        db,
+        protocol,
+        signed,
+        asked,
+        policy,
+        found.client_metadata(),
+    ))
 }
 
 /// Match a bare DCQL query against a registered blob.
@@ -210,6 +244,8 @@ pub fn decide_dcql(db: &CredentialDatabase, dcql: &DcqlQuery) -> Decision {
         // The first rule the policy checks is the signature: a bare query
         // arrived unsigned by construction.
         Err(RequestRefusal::Policy(PolicyRule::Unsigned)),
+        // A bare query carries no client metadata: no algorithm constraints.
+        None,
     )
 }
 
@@ -290,44 +326,111 @@ fn run(
     signed: bool,
     asked: Asked<'_>,
     policy: Result<(), RequestRefusal>,
+    client_metadata: Option<&Value>,
 ) -> Decision {
     let credentials: Vec<Registered> = db.credentials.iter().filter_map(Registered::of).collect();
     let (systems, date) = proof_inputs(db);
 
     let answered = Matching::new(asked, &credentials, &(), &[], &systems, date, policy).answer(
-        |_credential, _admission, zkp| {
+        |credential, _admission, zkp| {
             // The picker cannot test a held attestation (A2's credential
             // tests are the wallet's); it takes the first choice the query
-            // offers (K2).
-            zkp.choices().first().cloned().ok_or(NoChoice)
+            // offers (K2) whose system has a circuit for the credential's
+            // issuer and device curves, as the circuit catalog pairs them.
+            if zkp.choices().is_empty() {
+                return Err(NoChoice::Offered);
+            }
+            let curves = circuit_curves(credential.stored()).ok_or(NoChoice::CurvesUnknown)?;
+            zkp.choices()
+                .iter()
+                .find(|choice| choice.system().curves() == curves)
+                .cloned()
+                .ok_or(NoChoice::NoCircuit)
         },
     );
 
-    // Per-query views, complete and uncapped: every candidate, with what
-    // it answers.
+    // The verifier's algorithm constraints (OpenID4VP 1.0, Appendix B), per
+    // query and candidate: a candidate they refuse is in no view and no
+    // offer. The wallet core's matching does not read them yet; see the
+    // `algorithm` module.
+    let verdicts: Vec<Vec<Result<(), algorithm::Refusal>>> = answered
+        .queries()
+        .iter()
+        .map(|answers| {
+            answers
+                .candidates()
+                .iter()
+                .map(|candidate| {
+                    algorithm::check(
+                        client_metadata,
+                        answers.query(),
+                        &algorithm::Algorithms::of(candidate.credential().stored()),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let eligible = |query: usize, candidate: usize| {
+        verdicts
+            .get(query)
+            .and_then(|verdicts| verdicts.get(candidate))
+            .is_some_and(Result::is_ok)
+    };
+
+    // Per-query views, complete and uncapped: every eligible candidate,
+    // with what it answers. `positions` maps a candidate of the matching to
+    // its place in the view.
+    let mut positions: Vec<Vec<Option<usize>>> = Vec::with_capacity(verdicts.len());
     let queries: Vec<QueryView> = answered
         .indexed()
-        .map(|(_, answers)| {
+        .map(|(index, answers)| {
             let meta = scalar_meta(answers.query());
+            let mut placed = Vec::with_capacity(answers.candidates().len());
+            let mut candidates = Vec::new();
+            for (position, candidate) in answers.candidates().iter().enumerate() {
+                if eligible(index.value(), position) {
+                    placed.push(Some(candidates.len()));
+                    candidates.push(candidate_view(candidate, answers, &meta));
+                } else {
+                    placed.push(None);
+                }
+            }
+            positions.push(placed);
             QueryView {
                 id: answers.id().as_str().to_owned(),
-                candidates: answers
-                    .candidates()
-                    .iter()
-                    .map(|candidate| candidate_view(candidate, answers, &meta))
-                    .collect(),
+                candidates,
             }
         })
         .collect();
 
     // The offers, what the picker shows: one way to satisfy the request
-    // each. Every candidate is eligible: the v1 blob carries no
-    // transaction-data definitions, and the wallet defers what the picker
-    // cannot verify to its own selection (K2).
-    let offered = Offers::of(&answered, |_, _| true);
+    // each, over the candidates the algorithm constraints leave. The v1
+    // blob carries no transaction-data definitions, and the wallet defers
+    // what the picker cannot verify to its own selection (K2).
+    let offered = Offers::of(&answered, |query, candidate| {
+        eligible(query.value(), candidate.value())
+    });
 
-    let mut views: Vec<OfferView> = Vec::with_capacity(offered.offers().len());
-    for (position, offer) in offered.offers().iter().enumerate() {
+    // The wallet re-plans without the algorithm lists (the wallet core does
+    // not read them yet) and keeps its first `MAX_OFFERS` offers; a pick it
+    // finds in none of them fails as `pick_unmatched`. Until the wallet core
+    // applies the lists, an offer is kept only when one of the wallet's own
+    // offers holds every member.
+    let refused_any = verdicts.iter().flatten().any(Result::is_err);
+    let wallets = refused_any.then(|| Offers::of(&answered, |_, _| true));
+    let kept: Vec<&Offer> = offered
+        .offers()
+        .iter()
+        .filter(|offer| {
+            wallets
+                .as_ref()
+                .is_none_or(|wallets| wallets.offers().iter().any(|wallet| holds(wallet, offer)))
+        })
+        .collect();
+    let beyond_cap = kept.len() < offered.offers().len();
+
+    let mut views: Vec<OfferView> = Vec::with_capacity(kept.len());
+    for (position, offer) in kept.into_iter().enumerate() {
         let mut members: Vec<OfferMember> = Vec::new();
         for member in offer.members() {
             let Some(answers) = answered.answers(member.query()) else {
@@ -336,9 +439,17 @@ fn run(
             let query_id = answers.id().clone();
             for candidate in member.candidates() {
                 if let Some(found) = answers.candidate(*candidate) {
+                    // The candidate's place in its query's view: every
+                    // member of an offer is eligible, so it has one.
+                    let Some(placed) = positions
+                        .get(member.query().value())
+                        .and_then(|placed| placed.get(candidate.value()).copied().flatten())
+                    else {
+                        continue;
+                    };
                     let view = queries
                         .get(member.query().value())
-                        .and_then(|query| query.candidates.get(candidate.value()));
+                        .and_then(|query| query.candidates.get(placed));
                     let (Some(view), Some(pick)) = (
                         view,
                         answers.candidate(*candidate).map(|found| {
@@ -355,7 +466,7 @@ fn run(
                     members.push(OfferMember {
                         query_id: query_id.as_str().to_owned(),
                         query: member.query().value(),
-                        candidate: candidate.value(),
+                        candidate: placed,
                         credential_id: found.credential().id().to_owned(),
                         pick,
                         data: entry_data(view, &protocol, position, query_id.as_str()),
@@ -372,7 +483,15 @@ fn run(
     }
 
     let declined = if views.is_empty() {
-        Some(declined(&answered, db))
+        Some(if beyond_cap {
+            Declined {
+                code: "offer_beyond_wallet_cap".to_owned(),
+                message: "every offer the algorithm lists leave is beyond the wallet's offer cap"
+                    .to_owned(),
+            }
+        } else {
+            declined(&answered, &verdicts, db)
+        })
     } else {
         None
     };
@@ -388,10 +507,25 @@ fn run(
     }
 }
 
+/// Whether the wallet's offer `wallet` holds every member of `offer`: the
+/// same queries, with every candidate `offer` names.
+fn holds(wallet: &Offer, offer: &Offer) -> bool {
+    offer.members().iter().all(|member| {
+        wallet.members().iter().any(|own| {
+            own.query() == member.query()
+                && member
+                    .candidates()
+                    .iter()
+                    .all(|candidate| own.candidates().contains(candidate))
+        })
+    })
+}
+
 /// Why nothing was offered, from the matching's own refusal when there is
 /// one: the debug entry names a reason a developer can act on.
 fn declined(
     answered: &siros_presentation::Answered<'_, Registered<'_>, NoChoice>,
+    verdicts: &[Vec<Result<(), algorithm::Refusal>>],
     db: &CredentialDatabase,
 ) -> Declined {
     for answers in answered.queries() {
@@ -400,6 +534,24 @@ fn declined(
                 code: refusal.code().to_owned(),
                 message: refusal.to_string(),
             };
+        }
+    }
+    // A candidate the verifier's algorithm constraints refused, or a
+    // credential no circuit proves for: the reason a developer can act on.
+    if let Some(refusal) = verdicts.iter().flatten().find_map(|verdict| verdict.err()) {
+        return Declined {
+            code: refusal.code().to_owned(),
+            message: refusal.message().to_owned(),
+        };
+    }
+    for answers in answered.queries() {
+        for excluded in answers.excluded() {
+            if let siros_presentation::Exclusion::Unproven(reason) = excluded.reason() {
+                return Declined {
+                    code: reason.code().to_owned(),
+                    message: reason.to_string(),
+                };
+            }
         }
     }
     Declined {
@@ -450,7 +602,10 @@ fn candidate_view(
                 };
             };
             let rows = match zkp.option(choice) {
-                Ok(option) => proof::rows(zkp.query().query(), option)
+                Ok(option) => wordless()
+                    .and_then(|language| {
+                        proof::rows(zkp.query().query(), option, &language, &|_| None).ok()
+                    })
                     .unwrap_or_default()
                     .iter()
                     .map(|field| {
@@ -589,6 +744,44 @@ fn scalar_meta(query: &CredentialQuery) -> BTreeMap<String, String> {
         }
     }
     meta
+}
+
+/// The issuer and device curves of a registered mdoc, as the circuit
+/// catalog names them; `None` when either is unregistered (beyond the
+/// transition default) or no curve a circuit is built for.
+///
+/// The issuer curve follows wallet-core's own rule for the IssuerAuth
+/// header (`Curve::of_cose_algorithm`: `-7` is P-256, `-35` P-384), so the
+/// picker offers no proof over a header the wallet's ZK path does not read;
+/// a registered `issuer_crv` must agree with it.
+fn circuit_curves(stored: &siros_dc_matcher_core::db::Credential) -> Option<CircuitCurves> {
+    if stored.format != "mso_mdoc" {
+        return None;
+    }
+    // Includes the TEMPORARY transition default for a credential that
+    // registered no algorithm (see `algorithm::Algorithms::of`).
+    let algorithms = algorithm::Algorithms::of(stored);
+    let issuer = Curve::of_cose_algorithm(algorithms.issuer_alg?.parse().ok()?)?;
+    if algorithms
+        .issuer_crv
+        .is_some_and(|crv| crv != issuer.catalog_name())
+    {
+        return None;
+    }
+    let device = Curve::of_catalog_name(algorithm::holder_curve(&stored.format, &algorithms)?)?;
+    Some(CircuitCurves { issuer, device })
+}
+
+/// The language of the picker's proof statement rows.
+///
+/// The wording of a feature is the rulebook's presentation vocabulary (G9),
+/// which `siros-zkp-catalogues` declares behind its `credential` feature —
+/// the crypto half the picker does not link. Until the vocabulary is
+/// reachable without it, the rows take wallet-core's own wordless fallback:
+/// the `fn_id` as the label, never a copy of the rulebook's text kept here.
+/// With no wording to look up, the language is never consulted.
+fn wordless() -> Option<Locale> {
+    Locale::parse("en").ok()
 }
 
 /// The proof systems the registration carries, and the proof date the

@@ -209,9 +209,15 @@ fn a_zkp_req_query_matches_the_registered_system() {
     assert_eq!(zkp["system"], "urn:circuits:longfellow:nym_auth:v1");
     assert_eq!(zkp["backend"], "longfellow-libzk-v1");
     // The rows are the proof statements, marked unverified: the request
-    // describing itself.
+    // describing itself. The rulebook's wording (G9) sits behind the
+    // catalogue's `credential` feature, which the picker does not link, so
+    // the labels are wallet-core's wordless fallback: the fn_id.
     let labels: Vec<&str> = member.rows.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(labels, ["Age check", "Pseudonym"]);
+    assert_eq!(labels, ["age_check", "pseudonym"]);
+    assert!(member
+        .rows
+        .iter()
+        .all(|(_, value)| value == "(unverified request)"));
 }
 
 /// No system registered, no match: a wallet that cannot prove offers
@@ -302,6 +308,7 @@ fn two_queries_offer_one_set_of_two_members() {
         subtitle: "Transportstyrelsen".into(),
         icon: None,
         claims: vec![],
+        ..Default::default()
     });
     let blob = db.to_cbor().expect("encoding");
     let mut first = mdl(json!([{"path": ["org.iso.18013.5.1", "family_name"]}]));

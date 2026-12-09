@@ -117,7 +117,7 @@ pub struct CredentialDatabase {
 }
 
 /// One credential the wallet holds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Credential {
     /// Wallet-side identifier, returned when the user selects this entry.
     ///
@@ -164,6 +164,43 @@ pub struct Credential {
     /// Claims available for matching and display.
     #[serde(default)]
     pub claims: Vec<Claim>,
+    /// The `alg` of the issuer's signature, as its header carries it in the
+    /// registry of the credential's format: the JOSE name of an SD-JWT VC's
+    /// issuer-signed JWT (`ES256`), the COSE value of an mdoc's IssuerAuth
+    /// in decimal (`-7`).
+    ///
+    /// The matcher compares it with the verifier's `sd-jwt_alg_values` or
+    /// `issuerauth_alg_values` (OpenID4VP 1.0, Appendix B).
+    ///
+    /// A credential that registers none of the four algorithm fields reads
+    /// as ES256 on P-256 for both keys: a TEMPORARY transition default,
+    /// removed once both SDKs register them
+    /// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
+    /// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). A
+    /// partial registration is not defaulted, and refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_alg: Option<String>,
+    /// The curve of the issuer's key, by its JOSE `crv` name (`P-256`;
+    /// the COSE name, `brainpoolP256r1`, where JOSE has none). It resolves a
+    /// polymorphic `alg` (COSE `-7`, JOSE `EdDSA`) to a fully-specified one,
+    /// and it is the issuer curve the circuit catalog pairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_crv: Option<String>,
+    /// The `alg` values the wallet signs this credential's holder binding
+    /// with, as the header carries them: JOSE names for a Key Binding JWT,
+    /// COSE values in decimal for an mdoc's DeviceSignature.
+    ///
+    /// Compared with the verifier's `kb-jwt_alg_values` or
+    /// `deviceauth_alg_values`. Empty while another field is set: refused by
+    /// a verifier that sends such a list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holder_algs: Vec<String>,
+    /// The curve of the holder key, named as [`issuer_crv`]: the device
+    /// curve the circuit catalog pairs.
+    ///
+    /// [`issuer_crv`]: Self::issuer_crv
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holder_crv: Option<String>,
 }
 
 /// A slice of [`CredentialDatabase::icons`].
@@ -307,6 +344,12 @@ mod tests {
                     display: "Family name".into(),
                     display_value: None,
                 }],
+                // An ES384 issuer and holder key, as the mdoc headers carry
+                // them: the algorithm fields round-trip like the rest.
+                issuer_alg: Some("-35".into()),
+                issuer_crv: Some("P-384".into()),
+                holder_algs: vec!["-35".into()],
+                holder_crv: Some("P-384".into()),
             }],
             icons: vec![0xDE, 0xAD, 0xBE, 0xEF],
         }

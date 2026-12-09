@@ -736,6 +736,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -771,6 +773,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_build(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_algorithms(`ptr`: Pointer,`id`: RustBuffer.ByValue,`algorithms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_debug(`ptr`: Pointer,`debug`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_siros_dc_matcher_ffi_fn_func_match_dc_api_request(`blob`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -907,6 +911,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build(
     ): Short
+    fun uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_algorithms(
+    ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_debug(
     ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_constructor_sirosblobbuilder_new(
@@ -949,7 +955,10 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 62909.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 43215.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 4173.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_algorithms() != 28687.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_debug() != 60199.toShort()) {
@@ -1383,9 +1392,16 @@ public interface SirosBlobBuilderInterface {
      *
      * `UnknownIcon` when a credential names an icon that was never added — a
      * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `Encoding` if serialisation fails.
+     * with nothing said. `UnknownCredential` when algorithms were set for a
+     * credential that was never added. `Encoding` if serialisation fails.
      */
     fun `build`(): kotlin.ByteArray
+    
+    /**
+     * Set the signature algorithms of the credential added with `id`; see
+     * [`FfiAlgorithms`]. A second call for the same id replaces the first.
+     */
+    fun `setAlgorithms`(`id`: kotlin.String, `algorithms`: FfiAlgorithms)
     
     /**
      * Put matcher diagnostics into entry metadata.
@@ -1595,7 +1611,8 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
      *
      * `UnknownIcon` when a credential names an icon that was never added — a
      * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `Encoding` if serialisation fails.
+     * with nothing said. `UnknownCredential` when algorithms were set for a
+     * credential that was never added. `Encoding` if serialisation fails.
      */
     @Throws(BlobException::class)override fun `build`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -1607,6 +1624,21 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
     }
     )
     }
+    
+
+    
+    /**
+     * Set the signature algorithms of the credential added with `id`; see
+     * [`FfiAlgorithms`]. A second call for the same id replaces the first.
+     */override fun `setAlgorithms`(`id`: kotlin.String, `algorithms`: FfiAlgorithms)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_algorithms(
+        it, FfiConverterString.lower(`id`),FfiConverterTypeFfiAlgorithms.lower(`algorithms`),_status)
+}
+    }
+    
     
 
     
@@ -1659,6 +1691,79 @@ public object FfiConverterTypeSirosBlobBuilder: FfiConverter<SirosBlobBuilder, P
         // The Rust code always expects pointers written as 8 bytes,
         // and will fail to compile if they don't fit.
         buf.putLong(Pointer.nativeValue(lower(value)))
+    }
+}
+
+
+
+/**
+ * The signature algorithms of one credential: its issuer's, and those its
+ * holder key signs the holder binding with.
+ *
+ * Each `alg` is written as the signature's header carries it, in the
+ * registry of the credential's format: the JOSE name for an SD-JWT VC
+ * (`ES256`, `ES384`, `Ed25519`), the COSE value in decimal for an mdoc
+ * (`-7`, `-35`). Each curve is the JOSE `crv` name (`P-256`, `P-384`), or the
+ * COSE name where JOSE has none (`brainpoolP256r1`).
+ *
+ * A verifier that lists the algorithms it accepts (OpenID4VP 1.0,
+ * Appendix B: `sd-jwt_alg_values`, `kb-jwt_alg_values`,
+ * `issuerauth_alg_values`, `deviceauth_alg_values`) is offered the
+ * credential only when they include these, and a `zkp_req` proof needs a
+ * circuit for the issuer and device curves.
+ *
+ * A credential with no `set_algorithms` call reads as ES256 on P-256 for
+ * both keys: a TEMPORARY transition default, removed once both SDKs call
+ * it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
+ * not defaulted, and refuses.
+ */
+data class FfiAlgorithms (
+    /**
+     * The `alg` of the issuer's signature.
+     */
+    var `issuerAlg`: kotlin.String?, 
+    /**
+     * The curve of the issuer's key.
+     */
+    var `issuerCrv`: kotlin.String?, 
+    /**
+     * The `alg` values the wallet signs the holder binding with.
+     */
+    var `holderAlgs`: List<kotlin.String>, 
+    /**
+     * The curve of the holder key.
+     */
+    var `holderCrv`: kotlin.String?
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAlgorithms: FfiConverterRustBuffer<FfiAlgorithms> {
+    override fun read(buf: ByteBuffer): FfiAlgorithms {
+        return FfiAlgorithms(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiAlgorithms) = (
+            FfiConverterOptionalString.allocationSize(value.`issuerAlg`) +
+            FfiConverterOptionalString.allocationSize(value.`issuerCrv`) +
+            FfiConverterSequenceString.allocationSize(value.`holderAlgs`) +
+            FfiConverterOptionalString.allocationSize(value.`holderCrv`)
+    )
+
+    override fun write(value: FfiAlgorithms, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`issuerAlg`, buf)
+            FfiConverterOptionalString.write(value.`issuerCrv`, buf)
+            FfiConverterSequenceString.write(value.`holderAlgs`, buf)
+            FfiConverterOptionalString.write(value.`holderCrv`, buf)
     }
 }
 
@@ -2181,6 +2286,20 @@ sealed class BlobException: kotlin.Exception() {
             get() = "credentialId=${ `credentialId` }, iconId=${ `iconId` }"
     }
     
+    /**
+     * Algorithms were set for a credential that was never added.
+     */
+    class UnknownCredential(
+        
+        /**
+         * The id the algorithms named.
+         */
+        val `credentialId`: kotlin.String
+        ) : BlobException() {
+        override val message
+            get() = "credentialId=${ `credentialId` }"
+    }
+    
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<BlobException> {
         override fun lift(error_buf: RustBuffer.ByValue): BlobException = FfiConverterTypeBlobError.lift(error_buf)
@@ -2204,6 +2323,9 @@ public object FfiConverterTypeBlobError : FfiConverterRustBuffer<BlobException> 
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
+            3 -> BlobException.UnknownCredential(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -2221,6 +2343,11 @@ public object FfiConverterTypeBlobError : FfiConverterRustBuffer<BlobException> 
                 + FfiConverterString.allocationSize(value.`credentialId`)
                 + FfiConverterString.allocationSize(value.`iconId`)
             )
+            is BlobException.UnknownCredential -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`credentialId`)
+            )
         }
     }
 
@@ -2235,6 +2362,11 @@ public object FfiConverterTypeBlobError : FfiConverterRustBuffer<BlobException> 
                 buf.putInt(2)
                 FfiConverterString.write(value.`credentialId`, buf)
                 FfiConverterString.write(value.`iconId`, buf)
+                Unit
+            }
+            is BlobException.UnknownCredential -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`credentialId`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

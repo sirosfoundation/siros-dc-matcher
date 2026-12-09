@@ -88,7 +88,10 @@ fn a_zkp_req_request_is_offered_with_rows_from_the_plan() {
     );
 
     let names: Vec<&str> = entry.fields.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["Pseudonym", "Age check"], "one row per function");
+    // The rulebook's wording (G9) sits behind the catalogue's `credential`
+    // feature, which the picker does not link: the labels are wallet-core's
+    // wordless fallback, the fn_id.
+    assert_eq!(names, ["pseudonym", "age_check"], "one row per function");
     assert!(!names.contains(&"Birth date"), "no claim field: {names:?}");
     for (name, value) in &entry.fields {
         assert!(value.ends_with("(unverified request)"), "{name}: {value}");
@@ -209,4 +212,31 @@ fn an_unsigned_request_offers_no_zkp_req() {
         .to_string()
         .into_bytes();
     assert!(invoke(&nym_db(), request).is_empty());
+}
+
+/// The circuit catalog's curves reach the binary: a mixed pair — a P-384
+/// issuer with a P-256 device key — has no circuit among the systems in
+/// code, so it is offered no proof.
+#[test]
+fn a_mixed_curve_pair_is_offered_no_proof() {
+    let mut db = nym_db();
+    db.credentials[0].issuer_alg = Some("-35".into());
+    db.credentials[0].issuer_crv = Some("P-384".into());
+    let captured = invoke(&db, nym_request(nym_query()));
+    assert!(captured.sets.is_empty());
+}
+
+/// Nothing registered reads as P-256 for both keys — the TEMPORARY
+/// transition default until both SDKs call `set_algorithms`
+/// (siros-sdk-kotlin#474, siros-sdk-swift#330): the proof is offered.
+#[test]
+fn an_unregistered_credential_is_offered_the_p256_proof() {
+    let mut db = nym_db();
+    let credential = &mut db.credentials[0];
+    credential.issuer_alg = None;
+    credential.issuer_crv = None;
+    credential.holder_algs.clear();
+    credential.holder_crv = None;
+    let captured = invoke(&db, nym_request(nym_query()));
+    assert_eq!(captured.sets, vec![("siros-0".to_string(), 1)]);
 }

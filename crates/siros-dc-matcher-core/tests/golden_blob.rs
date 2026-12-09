@@ -85,6 +85,9 @@ fn reference_database() -> CredentialDatabase {
                     display_value: Some("Yes".into()),
                 },
             ],
+            // No algorithm fields: absent ones are not written, so the
+            // golden bytes predate them unchanged.
+            ..Credential::default()
         }],
         icons: vec![0x89, 0x50, 0x4E, 0x47],
     }
