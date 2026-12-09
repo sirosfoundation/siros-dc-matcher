@@ -9,7 +9,9 @@ use serde_json::json;
 use siros_dc_matcher_core::db::{Claim, Credential, CredentialDatabase, MatchProfile};
 use siros_dc_matcher_core::fixtures;
 use siros_dc_matcher_ffi::matching::{match_dc_api_request, match_dcql, zkp_req_plan, MatchError};
-use siros_dc_matcher_ffi::{FfiCapability, FfiCredential, SirosBlobBuilder};
+use siros_dc_matcher_ffi::{
+    BlobError, FfiAlgorithms, FfiCapability, FfiCredential, SirosBlobBuilder,
+};
 
 const MDL: &str = "org.iso.18013.5.1.mDL";
 const NYM: &str = "eu.europa.ec.eudi.nym_auth.1";
@@ -327,6 +329,7 @@ fn identical_licences(n: usize) -> Vec<u8> {
                 display: "Over 18".into(),
                 display_value: Some("Yes".into()),
             }],
+            ..Default::default()
         });
     }
     db.to_cbor().expect("encoding")
@@ -386,9 +389,25 @@ fn a_dropped_count_that_fits_stays_exact() {
 
 // --- zkp_req ------------------------------------------------------------
 
+/// ES256 on P-256 for the issuer and the device key, as the mdoc headers
+/// carry it: the pair the systems in code have circuits for.
+fn p256_mdoc() -> FfiAlgorithms {
+    FfiAlgorithms {
+        issuer_alg: Some("-7".into()),
+        issuer_crv: Some("P-256".into()),
+        holder_algs: vec!["-7".into()],
+        holder_crv: Some("P-256".into()),
+    }
+}
+
 /// A blob built the way an SDK builds one: through `SirosBlobBuilder`, with a
 /// nym_auth mdoc that holds a claim, and the system registered.
 fn nym_blob() -> Vec<u8> {
+    nym_blob_with(p256_mdoc())
+}
+
+/// [`nym_blob`], with the credential's algorithms `algorithms`.
+fn nym_blob_with(algorithms: FfiAlgorithms) -> Vec<u8> {
     let builder = SirosBlobBuilder::new();
     builder.add_credential(FfiCredential {
         id: "nym-1".into(),
@@ -407,6 +426,7 @@ fn nym_blob() -> Vec<u8> {
             display_value: None,
         }],
     });
+    builder.set_algorithms("nym-1".into(), algorithms);
     builder.add_zkp_req_system(FfiCapability {
         system: "longfellow-libzk-v1".into(),
         params: Default::default(),
@@ -418,6 +438,16 @@ fn nym_blob() -> Vec<u8> {
 /// parameters the shape requires, the encrypted response mode, and the
 /// verifier's `zkp_req` formats (§1.2: the Verifier MUST send both lists).
 fn signed_data(query: serde_json::Value) -> serde_json::Value {
+    signed_data_with("ES256", 64, query)
+}
+
+/// [`signed_data`] under the header `alg`, with a signature of
+/// `signature_len` bytes: the picker checks the shape and verifies nothing.
+fn signed_data_with(
+    alg: &str,
+    signature_len: usize,
+    query: serde_json::Value,
+) -> serde_json::Value {
     use base64::Engine as _;
     let payload = json!({
         "dcql_query": {"credentials": [query]},
@@ -432,11 +462,13 @@ fn signed_data(query: serde_json::Value) -> serde_json::Value {
         }}},
     });
     let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    let header = encode(b"{\"alg\":\"ES256\",\"typ\":\"oauth-authz-req+jwt\"}");
+    let header = encode(
+        json!({"alg": alg, "typ": "oauth-authz-req+jwt"})
+            .to_string()
+            .as_bytes(),
+    );
     let payload = encode(payload.to_string().as_bytes());
-    // 64 bytes, the ES256 signature length; the picker checks the shape and
-    // verifies nothing.
-    let signature = encode(&[0u8; 64]);
+    let signature = encode(&vec![0u8; signature_len]);
     json!({"request": format!("{header}.{payload}.{signature}")})
 }
 
@@ -510,6 +542,8 @@ fn a_wallet_without_a_system_is_not_offered() {
         instance_id: None,
         claims: vec![],
     });
+    // Curves a circuit pairs, so the missing system is the only reason.
+    builder.set_algorithms("nym-1".into(), p256_mdoc());
     let empty = builder.build().expect("the blob builds");
     let out = match_dc_api_request(empty, nym_request(nym_query())).expect("matched");
     assert!(!out.satisfiable);
@@ -593,4 +627,130 @@ fn strip_raw(mut plan: serde_json::Value) -> serde_json::Value {
         .expect("the plan is an object")
         .remove("raw");
     plan
+}
+
+// --- algorithms ---------------------------------------------------------
+
+fn nym_request_with(alg: &str, signature_len: usize) -> String {
+    json!({"requests": [{
+        "protocol": "openid4vp-v1-signed",
+        "data": signed_data_with(alg, signature_len, nym_query()),
+    }]})
+    .to_string()
+}
+
+/// An ES384 Request Object reaches the SDK as a match.
+#[test]
+fn an_es384_signed_request_is_matched() {
+    let out = match_dc_api_request(nym_blob(), nym_request_with("ES384", 96)).expect("matched");
+    assert!(out.satisfiable);
+    assert_eq!(out.combinations[0].members[0].credential_id, "nym-1");
+}
+
+/// An `alg` the wallet core refuses is a request error naming the rule —
+/// never a panic, never read as ES256.
+#[test]
+fn a_refused_algorithm_is_a_request_error() {
+    for (alg, len) in [("ES512", 132), ("Ed25519", 64), ("ML-DSA-44", 2420)] {
+        match match_dc_api_request(nym_blob(), nym_request_with(alg, len)) {
+            Err(MatchError::Request { reason }) => {
+                assert!(reason.contains("algorithm_unsupported"), "{alg}: {reason}");
+            }
+            other => panic!("{alg}: expected a request error, got {other:?}"),
+        }
+    }
+}
+
+/// The builder carries the algorithms into the blob, and the verifier's
+/// `issuerauth_alg_values` decide (OpenID4VP 1.0, B.2.2).
+#[test]
+fn the_registered_algorithms_meet_the_verifiers_lists() {
+    let pid_blob = |algorithms: Option<FfiAlgorithms>| {
+        let builder = SirosBlobBuilder::new();
+        builder.add_credential(FfiCredential {
+            id: "mdl-1".into(),
+            format: "mso_mdoc".into(),
+            doctype: Some(MDL.into()),
+            vct: None,
+            title: "Driving Licence".into(),
+            subtitle: "Transportstyrelsen".into(),
+            icon_id: None,
+            credential_id: Some(7),
+            instance_id: Some(7),
+            claims: vec![siros_dc_matcher_ffi::FfiClaim {
+                path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
+                value: "true".into(),
+                display: "Over 18".into(),
+                display_value: None,
+            }],
+        });
+        if let Some(algorithms) = algorithms {
+            builder.set_algorithms("mdl-1".into(), algorithms);
+        }
+        builder.build().expect("the blob builds")
+    };
+    let request = |listed: serde_json::Value| {
+        json!({"requests": [{"protocol": "openid4vp-v1-unsigned", "data": {
+            "dcql_query": {"credentials": [{
+                "id": "mdl", "format": "mso_mdoc",
+                "meta": {"doctype_value": MDL},
+                "claims": age_claim(),
+            }]},
+            "nonce": "n",
+            "response_type": "vp_token",
+            "response_mode": "dc_api",
+            "client_metadata": {"vp_formats_supported": {"mso_mdoc": {
+                "issuerauth_alg_values": listed,
+            }}},
+        }}]})
+        .to_string()
+    };
+    let satisfiable = |blob: Vec<u8>, listed| {
+        match_dc_api_request(blob, request(listed))
+            .expect("matched")
+            .satisfiable
+    };
+    let es384 = FfiAlgorithms {
+        issuer_alg: Some("-35".into()),
+        issuer_crv: Some("P-384".into()),
+        ..p256_mdoc()
+    };
+    assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-51])));
+    assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-35])));
+    assert!(!satisfiable(pid_blob(Some(es384)), json!([-9])));
+    // No algorithms registered: refused by a verifier that lists some.
+    assert!(!satisfiable(pid_blob(None), json!([-9])));
+}
+
+/// Algorithms set for a credential that was never added are an error, not
+/// dropped.
+#[test]
+fn algorithms_for_an_unknown_credential_are_refused() {
+    let builder = SirosBlobBuilder::new();
+    builder.set_algorithms("missing".into(), p256_mdoc());
+    match builder.build() {
+        Err(BlobError::UnknownCredential { credential_id }) => assert_eq!(credential_id, "missing"),
+        other => panic!("expected UnknownCredential, got {other:?}"),
+    }
+}
+
+/// A mixed pair — a P-384 issuer with a P-256 device key — has no circuit
+/// among the systems in code, so it is offered no proof; unregistered
+/// curves are refused, not assumed P-256.
+#[test]
+fn zk_eligibility_follows_the_catalog_curves() {
+    let mixed = FfiAlgorithms {
+        issuer_alg: Some("-35".into()),
+        issuer_crv: Some("P-384".into()),
+        ..p256_mdoc()
+    };
+    let out =
+        match_dc_api_request(nym_blob_with(mixed), nym_request(nym_query())).expect("matched");
+    assert!(!out.satisfiable);
+    let out = match_dc_api_request(
+        nym_blob_with(FfiAlgorithms::default()),
+        nym_request(nym_query()),
+    )
+    .expect("matched");
+    assert!(!out.satisfiable);
 }

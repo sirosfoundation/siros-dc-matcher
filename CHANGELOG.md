@@ -8,6 +8,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Entries are reconstructed from git history for releases made before this file
 existed.
 
+## Unreleased — algorithm range (#63)
+
+Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.
+`matcher.wasm` is 320,968 bytes against a raised 327,680-byte (320 KiB)
+budget.
+
+### Changed
+
+- `siros-wallet-core` pinned at `031daee`: ES384 Request Objects are read
+  (signature length from the `alg`); other `alg`s refuse as
+  `algorithm_unsupported`.
+- `zkp_req` proof rows show the `fn_id` as the label: the rulebook's wording
+  (G9) sits behind `siros-zkp-catalogues`' `credential` feature, which the
+  picker does not link.
+- A `zkp_req` candidate is offered only when a system has a circuit for its
+  issuer and device curves (the circuit catalog's pair); a credential without
+  registered curves is offered no proof (`zkp_curves_unknown`).
+
+### Added
+
+- The verifier's per-format algorithm lists (OpenID4VP 1.0, Appendix B:
+  `sd-jwt_alg_values`, `kb-jwt_alg_values`, `issuerauth_alg_values`,
+  `deviceauth_alg_values`) decide which credentials are offered. Absent
+  lists constrain nothing.
+- Blob credential fields `issuer_alg`, `issuer_crv`, `holder_algs`,
+  `holder_crv`, and `SirosBlobBuilder.set_algorithms` with `FfiAlgorithms`;
+  `BlobError.UnknownCredential`.
+
 ## Unreleased — the presentation-engine switch
 
 **Breaking.** The matcher's matching semantics became the wallet core's: the

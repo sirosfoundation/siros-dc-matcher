@@ -308,6 +308,7 @@ fn two_queries_offer_one_set_of_two_members() {
         subtitle: "Transportstyrelsen".into(),
         icon: None,
         claims: vec![],
+        ..Default::default()
     });
     let blob = db.to_cbor().expect("encoding");
     let mut first = mdl(json!([{"path": ["org.iso.18013.5.1", "family_name"]}]));

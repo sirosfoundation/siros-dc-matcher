@@ -213,3 +213,15 @@ fn an_unsigned_request_offers_no_zkp_req() {
         .into_bytes();
     assert!(invoke(&nym_db(), request).is_empty());
 }
+
+/// The circuit catalog's curves reach the binary: a mixed pair — a P-384
+/// issuer with a P-256 device key — has no circuit among the systems in
+/// code, so it is offered no proof.
+#[test]
+fn a_mixed_curve_pair_is_offered_no_proof() {
+    let mut db = nym_db();
+    db.credentials[0].issuer_alg = Some("-35".into());
+    db.credentials[0].issuer_crv = Some("P-384".into());
+    let captured = invoke(&db, nym_request(nym_query()));
+    assert!(captured.sets.is_empty());
+}

@@ -65,6 +65,12 @@ pub enum BlobError {
         /// The icon it asked for.
         icon_id: String,
     },
+    /// Algorithms were set for a credential that was never added.
+    #[error("algorithms set for unknown credential {credential_id}")]
+    UnknownCredential {
+        /// The id the algorithms named.
+        credential_id: String,
+    },
 }
 
 /// One claim, as the wallet knows it.
@@ -121,6 +127,33 @@ pub struct FfiCredential {
     pub claims: Vec<FfiClaim>,
 }
 
+/// The signature algorithms of one credential: its issuer's, and those its
+/// holder key signs the holder binding with.
+///
+/// Each `alg` is written as the signature's header carries it, in the
+/// registry of the credential's format: the JOSE name for an SD-JWT VC
+/// (`ES256`, `ES384`, `Ed25519`), the COSE value in decimal for an mdoc
+/// (`-7`, `-35`). Each curve is the JOSE `crv` name (`P-256`, `P-384`), or the
+/// COSE name where JOSE has none (`brainpoolP256r1`).
+///
+/// A verifier that lists the algorithms it accepts (OpenID4VP 1.0,
+/// Appendix B: `sd-jwt_alg_values`, `kb-jwt_alg_values`,
+/// `issuerauth_alg_values`, `deviceauth_alg_values`) is offered the
+/// credential only when they include these. A credential without them is
+/// not offered to such a verifier, and is offered no `zkp_req` proof: the
+/// circuit catalog pairs the issuer and device curves.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct FfiAlgorithms {
+    /// The `alg` of the issuer's signature.
+    pub issuer_alg: Option<String>,
+    /// The curve of the issuer's key.
+    pub issuer_crv: Option<String>,
+    /// The `alg` values the wallet signs the holder binding with.
+    pub holder_algs: Vec<String>,
+    /// The curve of the holder key.
+    pub holder_crv: Option<String>,
+}
+
 /// Something this wallet can produce beyond what it stores, such as a ZK proof
 /// over an mdoc.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -152,6 +185,7 @@ pub struct SirosBlobBuilder {
 #[derive(Default)]
 struct BuilderState {
     credentials: Vec<FfiCredential>,
+    algorithms: BTreeMap<String, FfiAlgorithms>,
     icons: Vec<(String, Vec<u8>)>,
     zk_systems: Vec<FfiCapability>,
     zkp_req_systems: Vec<FfiCapability>,
@@ -163,8 +197,8 @@ impl SirosBlobBuilder {
     ///
     /// A `Mutex` is poisoned when a thread panics while holding it. The usual
     /// reason to refuse a poisoned lock is that the data behind it may be
-    /// half-updated and its invariants broken — but this state is three
-    /// append-only collections and a flag, with no invariant spanning them, so
+    /// half-updated and its invariants broken — but this state is a few
+    /// independent collections and a flag, with no invariant spanning them, so
     /// there is nothing for a panic to have corrupted.
     ///
     /// Recovering rather than returning an error matters here because the
@@ -192,6 +226,12 @@ impl SirosBlobBuilder {
     /// Add a credential.
     pub fn add_credential(&self, credential: FfiCredential) {
         self.state().credentials.push(credential);
+    }
+
+    /// Set the signature algorithms of the credential added with `id`; see
+    /// [`FfiAlgorithms`]. A second call for the same id replaces the first.
+    pub fn set_algorithms(&self, id: String, algorithms: FfiAlgorithms) {
+        self.state().algorithms.insert(id, algorithms);
     }
 
     /// Add an icon, referenced by a credential's icon id.
@@ -258,7 +298,8 @@ impl SirosBlobBuilder {
     ///
     /// `UnknownIcon` when a credential names an icon that was never added — a
     /// dangling reference would otherwise cost that credential its picture
-    /// with nothing said. `Encoding` if serialisation fails.
+    /// with nothing said. `UnknownCredential` when algorithms were set for a
+    /// credential that was never added. `Encoding` if serialisation fails.
     pub fn build(&self) -> Result<Vec<u8>, BlobError> {
         let s = self.state();
 
@@ -276,8 +317,19 @@ impl SirosBlobBuilder {
             );
         }
 
+        if let Some(unknown) = s
+            .algorithms
+            .keys()
+            .find(|id| !s.credentials.iter().any(|c| &c.id == *id))
+        {
+            return Err(BlobError::UnknownCredential {
+                credential_id: unknown.clone(),
+            });
+        }
+
         let mut credentials = Vec::with_capacity(s.credentials.len());
         for c in &s.credentials {
+            let algorithms = s.algorithms.get(&c.id).cloned().unwrap_or_default();
             let icon = match &c.icon_id {
                 Some(id) => {
                     Some(
@@ -311,6 +363,10 @@ impl SirosBlobBuilder {
                         display_value: cl.display_value.clone(),
                     })
                     .collect(),
+                issuer_alg: algorithms.issuer_alg,
+                issuer_crv: algorithms.issuer_crv,
+                holder_algs: algorithms.holder_algs,
+                holder_crv: algorithms.holder_crv,
             });
         }
 

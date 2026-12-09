@@ -59,6 +59,10 @@ pub fn wallet(zk_systems: Vec<Capability>) -> CredentialDatabase {
                     display_value: None,
                 },
             ],
+            // No algorithms registered: a verifier that lists none
+            // constrains nothing, and the suites that list some register
+            // their own.
+            ..Credential::default()
         },
     )
 }
@@ -127,6 +131,13 @@ pub fn nym_wallet(systems: Vec<Capability>) -> CredentialDatabase {
                 display: "Birth date".into(),
                 display_value: None,
             }],
+            // ES256 on P-256 for the issuer and the device key, as the mdoc
+            // header carries it (COSE -7): the pair the systems in code
+            // have circuits for.
+            issuer_alg: Some("-7".into()),
+            issuer_crv: Some("P-256".into()),
+            holder_algs: vec!["-7".into()],
+            holder_crv: Some("P-256".into()),
         },
     )
 }
