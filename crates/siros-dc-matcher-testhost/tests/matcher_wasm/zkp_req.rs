@@ -88,7 +88,10 @@ fn a_zkp_req_request_is_offered_with_rows_from_the_plan() {
     );
 
     let names: Vec<&str> = entry.fields.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["Pseudonym", "Age check"], "one row per function");
+    // The rulebook's wording (G9) sits behind the catalogue's `credential`
+    // feature, which the picker does not link: the labels are wallet-core's
+    // wordless fallback, the fn_id.
+    assert_eq!(names, ["pseudonym", "age_check"], "one row per function");
     assert!(!names.contains(&"Birth date"), "no claim field: {names:?}");
     for (name, value) in &entry.fields {
         assert!(value.ends_with("(unverified request)"), "{name}: {value}");

@@ -12,7 +12,7 @@ use siros_codec::date::Date;
 use siros_credential::Instance;
 use siros_dc_matcher_core::db::{Capability, CredentialDatabase, ZKP_REQ_CAPABILITY};
 use siros_dcql::{CredentialQuery, DcqlQuery};
-use siros_display::{proof, purpose};
+use siros_display::{proof, purpose, Locale};
 use siros_oid4vp::{RequestSignature, TransactionDataItem, UnverifiedRequest};
 use siros_presentation::{Answer, Asked, Matching, OfferIndex, Offers, Pick};
 use siros_transaction_data::Channel;
@@ -450,7 +450,10 @@ fn candidate_view(
                 };
             };
             let rows = match zkp.option(choice) {
-                Ok(option) => proof::rows(zkp.query().query(), option)
+                Ok(option) => wordless()
+                    .and_then(|language| {
+                        proof::rows(zkp.query().query(), option, &language, &|_| None).ok()
+                    })
                     .unwrap_or_default()
                     .iter()
                     .map(|field| {
@@ -589,6 +592,18 @@ fn scalar_meta(query: &CredentialQuery) -> BTreeMap<String, String> {
         }
     }
     meta
+}
+
+/// The language of the picker's proof statement rows.
+///
+/// The wording of a feature is the rulebook's presentation vocabulary (G9),
+/// which `siros-zkp-catalogues` declares behind its `credential` feature —
+/// the crypto half the picker does not link. Until the vocabulary is
+/// reachable without it, the rows take wallet-core's own wordless fallback:
+/// the `fn_id` as the label, never a copy of the rulebook's text kept here.
+/// With no wording to look up, the language is never consulted.
+fn wordless() -> Option<Locale> {
+    Locale::parse("en").ok()
 }
 
 /// The proof systems the registration carries, and the proof date the

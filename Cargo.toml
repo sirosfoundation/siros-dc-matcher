@@ -51,7 +51,7 @@ thiserror = "2"
 # Nothing in this workspace may resolve `siros-dcql` from crates.io: the
 # engine's `siros-presentation` depends on the wallet-core workspace's
 # member of the same name, and two sources of one name cannot coexist.
-siros-dcql = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "702a7b2f46972583b14b2e3876f2f8d4e74aafe3" }
+siros-dcql = { git = "https://github.com/sirosfoundation/siros-wallet-core.git", rev = "031daee918559d77cedee8c2ddec8cca5f07c5b5" }
 
 # clippy.toml names the std methods that panic on an argument. The tests may
 # call them; each crate root denies them outside its tests.

@@ -82,7 +82,7 @@ check is the one clean failure an old matcher has, and the wallet re-registers
 ## The seams, for whoever changes this next
 
 - **The git pin.** One revision for the whole workspace:
-  `702a7b2f46972583b14b2e3876f2f8d4e74aafe3` (`siros-wallet-core`'s
+  `031daee918559d77cedee8c2ddec8cca5f07c5b5` (`siros-wallet-core`'s
   `origin/main` at the switch), in every engine dependency *and* in the
   `[patch.crates-io]` entry that keeps `siros-dcql` single-sourced. Moving it
   is a deliberate, reviewable change; do not let the two drift apart.
