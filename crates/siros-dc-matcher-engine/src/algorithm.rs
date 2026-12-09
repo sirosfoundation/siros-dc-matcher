@@ -304,11 +304,22 @@ impl Refusal {
 }
 
 /// The list `member` of `constraints`: `None` when absent, an error when it
-/// is not a non-empty array.
-fn list<'v>(constraints: &'v Value, member: &str) -> Result<Option<&'v [Value]>, Refusal> {
+/// is not a non-empty array of the format's identifiers (JOSE names are
+/// strings, COSE values integers). An element of the wrong type refuses the
+/// list rather than being skipped; an unknown identifier of the right type
+/// is data like any other.
+fn list<'v>(
+    constraints: &'v Value,
+    member: &str,
+    rules: FormatRules,
+) -> Result<Option<&'v [Value]>, Refusal> {
     match constraints.get(member) {
         None => Ok(None),
-        Some(Value::Array(values)) if !values.is_empty() => Ok(Some(values)),
+        Some(Value::Array(values))
+            if !values.is_empty() && values.iter().all(|value| rules.listed(value).is_some()) =>
+        {
+            Ok(Some(values))
+        }
         Some(_) => Err(Refusal::Malformed),
     }
 }
@@ -343,8 +354,8 @@ pub fn check(
     else {
         return Ok(());
     };
-    let issuer = list(constraints, rules.issuer)?;
-    let holder = list(constraints, rules.holder)?;
+    let issuer = list(constraints, rules.issuer, rules)?;
+    let holder = list(constraints, rules.holder, rules)?;
 
     if let Some(listed) = issuer {
         let carried = credential
@@ -386,16 +397,22 @@ pub fn check(
     Ok(())
 }
 
-/// The curve of an algorithm identifier as a credential registered it, in
-/// the identifier space of `format`: the stated `crv`, or the curve a
-/// fully-specified identifier names. For the circuit catalog's curve check.
+/// The curve of a credential's holder key, for the circuit catalog's curve
+/// check: the registered `holder_crv`, or else the one curve the
+/// fully-specified identifiers among `holder_algs` name. `None` when there is
+/// none, or when they name more than one.
 #[must_use]
-pub fn curve<'c>(format: &str, alg: Option<&str>, crv: Option<&'c str>) -> Option<&'c str> {
-    if crv.is_some() {
-        return crv;
+pub fn holder_curve(credential: &Credential) -> Option<&str> {
+    if let Some(crv) = credential.holder_crv.as_deref() {
+        return Some(crv);
     }
-    let rules = FormatRules::of(format)?;
-    rules.identifier(alg?)?.fully_specified()?.crv
+    let rules = FormatRules::of(&credential.format)?;
+    let mut named = credential
+        .holder_algs
+        .iter()
+        .filter_map(|text| rules.identifier(text)?.fully_specified()?.crv);
+    let first = named.next()?;
+    named.all(|crv| crv == first).then_some(first)
 }
 
 #[cfg(test)]

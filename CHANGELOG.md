@@ -11,7 +11,7 @@ existed.
 ## Unreleased — algorithm range (#63)
 
 Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.
-`matcher.wasm` is 320,968 bytes against a raised 327,680-byte (320 KiB)
+`matcher.wasm` is 324,640 bytes against a raised 327,680-byte (320 KiB)
 budget.
 
 ### Changed
@@ -31,7 +31,9 @@ budget.
 - The verifier's per-format algorithm lists (OpenID4VP 1.0, Appendix B:
   `sd-jwt_alg_values`, `kb-jwt_alg_values`, `issuerauth_alg_values`,
   `deviceauth_alg_values`) decide which credentials are offered. Absent
-  lists constrain nothing.
+  lists constrain nothing. Until the wallet core applies the lists itself,
+  an offer is kept only when the wallet's own (unfiltered, capped) offers
+  hold it, so its pick resolves.
 - Blob credential fields `issuer_alg`, `issuer_crv`, `holder_algs`,
   `holder_crv`, and `SirosBlobBuilder.set_algorithms` with `FfiAlgorithms`;
   `BlobError.UnknownCredential`.

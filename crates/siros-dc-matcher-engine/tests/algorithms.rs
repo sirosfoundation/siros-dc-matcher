@@ -314,8 +314,6 @@ fn mdoc_lists_compare_as_data() {
         (("-7", "brainpoolP256r1"), json!([-9])),
         (("-8", "Ed25519"), json!([-53])),
         (("-49", ""), json!([-48])),
-        // JOSE names are no COSE values.
-        (("-7", "P-256"), json!(["ES256"])),
     ];
     for (issuer, listed) in refused {
         let db = mdl_with(issuer, ("-7", "P-256"));
@@ -350,7 +348,17 @@ fn mdoc_device_auth_lists() {
 #[test]
 fn a_malformed_list_refuses() {
     let db = mdl_with(("-7", "P-256"), ("-7", "P-256"));
-    for listed in [json!([]), json!(-7), json!("ES256"), json!(null)] {
+    for listed in [
+        json!([]),
+        json!(-7),
+        json!("ES256"),
+        json!(null),
+        // Every element must be the format's type: no element is skipped.
+        json!([-7, null]),
+        // JOSE names are no COSE values.
+        json!(["ES256"]),
+        json!([-7, "-9"]),
+    ] {
         let request = unsigned_with(mdl_query(), mdoc_lists(listed.clone(), json!([-7])));
         assert_eq!(
             declined(&db, &request).as_deref(),
@@ -426,6 +434,11 @@ fn zk_eligibility_follows_the_catalog_curves() {
         // Unregistered curves are refused, not assumed P-256.
         (None, p256, Some("zkp_curves_unknown")),
         (p256, None, Some("zkp_curves_unknown")),
+        // The wallet core's ZK path reads IssuerAuth headers -7 and -35
+        // only: a fully-specified -9 header is offered no proof.
+        (Some(("-9", "P-256")), p256, Some("zkp_curves_unknown")),
+        // A registered curve must agree with the header.
+        (Some(("-7", "P-384")), p256, Some("zkp_curves_unknown")),
     ];
     for (issuer, device, expected) in cases {
         assert_eq!(
@@ -450,4 +463,56 @@ fn mdoc_lists_do_not_reach_a_zkp_req_query() {
     let request = signed_with("ES384", 96, nym_query(), metadata);
     let db = nym_with(Some(("-7", "P-256")), Some(("-7", "P-256")));
     assert_eq!(declined(&db, &request), None);
+}
+
+/// Without a registered holder curve, the device curve is the one the
+/// fully-specified holder algorithms name, in any order.
+#[test]
+fn the_device_curve_is_inferred_from_every_holder_algorithm() {
+    for algs in [["-7", "-9"], ["-9", "-7"]] {
+        let mut db = nym_with(Some(("-7", "P-256")), None);
+        db.credentials[0].holder_algs = algs.iter().map(|alg| (*alg).to_owned()).collect();
+        assert_eq!(declined(&db, &nym_request()), None, "{algs:?}");
+    }
+    // Two curves named: no single device curve.
+    let mut db = nym_with(Some(("-7", "P-256")), None);
+    db.credentials[0].holder_algs = vec!["-9".into(), "-51".into()];
+    assert_eq!(
+        declined(&db, &nym_request()).as_deref(),
+        Some("zkp_curves_unknown")
+    );
+}
+
+/// The wallet re-plans without the algorithm lists and keeps its first 32
+/// offers. A candidate the lists leave beyond that cap is not offered: the
+/// wallet could not resolve its pick (`pick_unmatched`).
+#[test]
+fn an_offer_beyond_the_wallets_cap_is_not_offered() {
+    let licences = |count: u64| {
+        let mut db = CredentialDatabase::new(MatchProfile::default());
+        db.registered = Some("2026-12-03".into());
+        let template = mdl_with(("-7", "P-256"), ("-7", "P-256")).credentials[0].clone();
+        for i in 0..count {
+            let mut credential = template.clone();
+            credential.id = format!("mdl-{i}");
+            credential.credential_id = Some(100 + i);
+            credential.instance_id = Some(100 + i);
+            if i + 1 == count {
+                credential.issuer_alg = Some("-35".into());
+                credential.issuer_crv = Some("P-384".into());
+            }
+            db.credentials.push(credential);
+        }
+        db
+    };
+    let request = unsigned_with(mdl_query(), mdoc_lists(json!([-51]), json!([-7])));
+    // 32 licences: the ES384 one is the wallet's 32nd offer.
+    let decision = decided(&licences(32), &request);
+    assert_eq!(decision.offers.len(), 1);
+    assert_eq!(decision.offers[0].members[0].credential_id, "mdl-31");
+    // 33: it is the 33rd, beyond the wallet's cap.
+    assert_eq!(
+        declined(&licences(33), &request).as_deref(),
+        Some("offer_beyond_wallet_cap")
+    );
 }

@@ -14,7 +14,7 @@ use siros_dc_matcher_core::db::{Capability, CredentialDatabase, ZKP_REQ_CAPABILI
 use siros_dcql::{CredentialQuery, DcqlQuery};
 use siros_display::{proof, purpose, Locale};
 use siros_oid4vp::{RequestSignature, TransactionDataItem, UnverifiedRequest};
-use siros_presentation::{Answer, Asked, Matching, OfferIndex, Offers, Pick};
+use siros_presentation::{Answer, Asked, Matching, Offer, OfferIndex, Offers, Pick};
 use siros_transaction_data::Channel;
 use siros_zkp_catalogues::curve::{CircuitCurves, Curve};
 use siros_zkp_catalogues::policy::{self, PolicyRule, RequestRefusal};
@@ -411,8 +411,26 @@ fn run(
         eligible(query.value(), candidate.value())
     });
 
-    let mut views: Vec<OfferView> = Vec::with_capacity(offered.offers().len());
-    for (position, offer) in offered.offers().iter().enumerate() {
+    // The wallet re-plans without the algorithm lists (the wallet core does
+    // not read them yet) and keeps its first `MAX_OFFERS` offers; a pick it
+    // finds in none of them fails as `pick_unmatched`. Until the wallet core
+    // applies the lists, an offer is kept only when one of the wallet's own
+    // offers holds every member.
+    let refused_any = verdicts.iter().flatten().any(Result::is_err);
+    let wallets = refused_any.then(|| Offers::of(&answered, |_, _| true));
+    let kept: Vec<&Offer> = offered
+        .offers()
+        .iter()
+        .filter(|offer| {
+            wallets
+                .as_ref()
+                .is_none_or(|wallets| wallets.offers().iter().any(|wallet| holds(wallet, offer)))
+        })
+        .collect();
+    let beyond_cap = kept.len() < offered.offers().len();
+
+    let mut views: Vec<OfferView> = Vec::with_capacity(kept.len());
+    for (position, offer) in kept.into_iter().enumerate() {
         let mut members: Vec<OfferMember> = Vec::new();
         for member in offer.members() {
             let Some(answers) = answered.answers(member.query()) else {
@@ -465,7 +483,15 @@ fn run(
     }
 
     let declined = if views.is_empty() {
-        Some(declined(&answered, &verdicts, db))
+        Some(if beyond_cap {
+            Declined {
+                code: "offer_beyond_wallet_cap".to_owned(),
+                message: "every offer the algorithm lists leave is beyond the wallet's offer cap"
+                    .to_owned(),
+            }
+        } else {
+            declined(&answered, &verdicts, db)
+        })
     } else {
         None
     };
@@ -479,6 +505,20 @@ fn run(
         dropped_is_exact: dropped.is_exact(),
         declined,
     }
+}
+
+/// Whether the wallet's offer `wallet` holds every member of `offer`: the
+/// same queries, with every candidate `offer` names.
+fn holds(wallet: &Offer, offer: &Offer) -> bool {
+    offer.members().iter().all(|member| {
+        wallet.members().iter().any(|own| {
+            own.query() == member.query()
+                && member
+                    .candidates()
+                    .iter()
+                    .all(|candidate| own.candidates().contains(candidate))
+        })
+    })
 }
 
 /// Why nothing was offered, from the matching's own refusal when there is
@@ -706,24 +746,28 @@ fn scalar_meta(query: &CredentialQuery) -> BTreeMap<String, String> {
     meta
 }
 
-/// The issuer and device curves of a registered credential, as the circuit
+/// The issuer and device curves of a registered mdoc, as the circuit
 /// catalog names them; `None` when either is unregistered or no curve a
 /// circuit is built for.
+///
+/// The issuer curve follows wallet-core's own rule for the IssuerAuth
+/// header (`Curve::of_cose_algorithm`: `-7` is P-256, `-35` P-384), so the
+/// picker offers no proof over a header the wallet's ZK path does not read;
+/// a registered `issuer_crv` must agree with it.
 fn circuit_curves(stored: &siros_dc_matcher_core::db::Credential) -> Option<CircuitCurves> {
-    let issuer = algorithm::curve(
-        &stored.format,
-        stored.issuer_alg.as_deref(),
-        stored.issuer_crv.as_deref(),
-    )?;
-    let device = algorithm::curve(
-        &stored.format,
-        stored.holder_algs.first().map(String::as_str),
-        stored.holder_crv.as_deref(),
-    )?;
-    Some(CircuitCurves {
-        issuer: Curve::of_catalog_name(issuer)?,
-        device: Curve::of_catalog_name(device)?,
-    })
+    if stored.format != "mso_mdoc" {
+        return None;
+    }
+    let issuer = Curve::of_cose_algorithm(stored.issuer_alg.as_deref()?.parse().ok()?)?;
+    if stored
+        .issuer_crv
+        .as_deref()
+        .is_some_and(|crv| crv != issuer.catalog_name())
+    {
+        return None;
+    }
+    let device = Curve::of_catalog_name(algorithm::holder_curve(stored)?)?;
+    Some(CircuitCurves { issuer, device })
 }
 
 /// The language of the picker's proof statement rows.
