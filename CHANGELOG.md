@@ -8,7 +8,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Entries are reconstructed from git history for releases made before this file
 existed.
 
-## Unreleased — algorithm range (#63)
+## v0.13.0 (2026-12-10) — the algorithm range
 
 Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.
 `matcher.wasm` is 325,161 bytes against a raised 327,680-byte (320 KiB)
@@ -42,7 +42,7 @@ budget.
   `holder_crv`, and `SirosBlobBuilder.set_algorithms` with `FfiAlgorithms`;
   `BlobError.UnknownCredential`.
 
-## Unreleased — the presentation-engine switch
+## v0.13.0 (2026-12-10) — the presentation-engine switch (breaking)
 
 **Breaking.** The matcher's matching semantics became the wallet core's: the
 in-repo evaluator, match profile, protocol dispatch and purpose lines retired,

@@ -1,6 +1,6 @@
 [package]
 name = "siros-dc-matcher-core"
-version = "0.12.0"
+version = "0.13.0"
 description = "The credential blob and the verifier-side zkp_req planner of the SIROS DC API matcher"
 publish = true
 edition.workspace = true
