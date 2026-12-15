@@ -8,6 +8,26 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Entries are reconstructed from git history for releases made before this file
 existed.
 
+## v0.13.1 (2026-12-15) — the wallet-core security-audit re-pin
+
+Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.
+`matcher.wasm` is 326,458 bytes against the unchanged 327,680-byte (320 KiB)
+budget.
+
+### Changed
+
+- `siros-wallet-core` re-pinned from `031daee` (v0.17.0+2) to the v0.18.5
+  tag (`6fdd0acd`): one rev across the workspace — the nine engine
+  dependencies and the `[patch.crates-io]` `siros-dcql` entry — carrying
+  the December security-audit fixes (seed commitments compared in
+  constant time, deterministic CBOR decoding, canonicalized ZKP CBOR
+  vectors, redacted `nym_auth` registration claims) plus the codec's
+  algorithm-carrying key/signature types (OKP Ed448, AKP ML-DSA). No
+  matcher-side API change: the picker's K2 subset touches none of the
+  surfaces that broke (#68, fixes #67).
+- The Rust toolchain pin is 1.100.1 (#61). The rebuild changes
+  `matcher.wasm`; the AAR/XCFramework ship the new bytes.
+
 ## v0.13.0 (2026-12-10) — the algorithm range
 
 Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.
