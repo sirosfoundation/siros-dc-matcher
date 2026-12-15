@@ -1793,17 +1793,18 @@ checksum = "38b58827f4464d87d377d175e90bf58eb00fd8716ff0a62f80356b5e61555d0d"
 [[package]]
 name = "siros-codec"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "siros-credential"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "serde_json",
@@ -1887,7 +1888,7 @@ dependencies = [
 [[package]]
 name = "siros-dcql"
 version = "0.12.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -1898,7 +1899,7 @@ dependencies = [
 [[package]]
 name = "siros-display"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "serde_json",
@@ -1912,7 +1913,7 @@ dependencies = [
 [[package]]
 name = "siros-mdoc"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "sha2",
@@ -1924,7 +1925,7 @@ dependencies = [
 [[package]]
 name = "siros-oid4vp"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "serde",
  "serde_json",
@@ -1937,7 +1938,7 @@ dependencies = [
 [[package]]
 name = "siros-presentation"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "itertools",
  "rustc-hash",
@@ -1958,7 +1959,7 @@ dependencies = [
 [[package]]
 name = "siros-sdjwt"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "serde_json",
@@ -1971,7 +1972,7 @@ dependencies = [
 [[package]]
 name = "siros-transaction-data"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -1988,7 +1989,7 @@ dependencies = [
 [[package]]
 name = "siros-trust"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "siros-codec",
  "siros-dcql",
@@ -1998,7 +1999,7 @@ dependencies = [
 [[package]]
 name = "siros-wallet-state"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -2010,22 +2011,24 @@ dependencies = [
 [[package]]
 name = "siros-zkp-catalogues"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "serde_json",
  "sha2",
  "siros-codec",
+ "siros-credential",
  "siros-dcql",
  "siros-display",
  "siros-oid4vp",
  "siros-zkp-req",
+ "subtle",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "siros-zkp-req"
 version = "0.11.0"
-source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=031daee918559d77cedee8c2ddec8cca5f07c5b5#031daee918559d77cedee8c2ddec8cca5f07c5b5"
+source = "git+https://github.com/sirosfoundation/siros-wallet-core.git?rev=6fdd0acd9d33474130048fa22e745492d3035f57#3e492fa3524af86698c0a110b3529114e5d0b728"
 dependencies = [
  "serde_json",
  "siros-codec",
@@ -2087,6 +2090,12 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "subtle"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "syn"
