@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "siros-dc-matcher-core"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "ciborium",
  "rustc-hash",
@@ -1852,7 +1852,7 @@ dependencies = [
 
 [[package]]
 name = "siros-dc-matcher-ffi"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
