@@ -170,9 +170,9 @@ fn malformed_input_is_an_error_not_a_panic() {
 }
 
 /// Two queries, forty credentials each: sixteen hundred combinations against
-/// the offer cap. The per-query view is complete and uncapped; the union of
-/// the capped combinations is genuinely short of it — which is the whole
-/// reason `matches` exists.
+/// the offer cap. Within the resource budget, the per-query view is complete;
+/// the union of the capped combinations is genuinely short of it — which is
+/// the whole reason `matches` exists.
 #[test]
 fn per_query_candidates_are_complete_when_combinations_are_capped() {
     let mut db = fixtures::wallet(Vec::new());

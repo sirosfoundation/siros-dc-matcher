@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn run_completes_on_every_path() {
         let blob = golden_blob();
-        // Satisfiable: the golden credential has family_name.
+        // Policy-less legacy claims fail closed without trapping.
         invoke(
             mdl_request("family_name").as_bytes(),
             &blob,

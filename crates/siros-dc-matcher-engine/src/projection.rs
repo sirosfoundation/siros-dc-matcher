@@ -14,7 +14,7 @@ use std::hash::Hasher;
 /// A credential of the registration, as the matching reads it (K2).
 ///
 /// The blob's credential is the projection: format, type, claims as flat
-/// paths with string values, the display strings the picker rows show. What
+/// paths with typed values and disclosure policy, plus display strings. What
 /// the wallet holds — the credential itself, its key, its issuer chain —
 /// never reaches the picker.
 #[derive(Clone)]
@@ -164,10 +164,9 @@ impl MatchCredential for Registered<'_> {
     }
 
     fn claim_values(&self, path: &ClaimPath) -> Result<Vec<Value>, PathError> {
-        // The projection stores claims as flat paths with string values
-        // (db::Claim), so only all-string paths resolve; a `null` or index
-        // component selects nothing, which excludes this credential alone —
-        // the answer the projection gave before the switch.
+        // The projection stores claims as flat paths (db::Claim), so only
+        // all-string paths resolve; a `null` or index component selects
+        // nothing, which excludes this credential alone.
         let wanted: Option<Vec<&str>> = path.components().iter().map(|c| c.as_key()).collect();
         let Some(wanted) = wanted else {
             return Err(PathError::Empty);

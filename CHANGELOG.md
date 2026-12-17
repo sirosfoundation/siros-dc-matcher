@@ -8,6 +8,30 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Entries are reconstructed from git history for releases made before this file
 existed.
 
+## Unreleased — registration-projection security hardening (breaking)
+
+`matcher.wasm` is 348,425 bytes against a deliberately raised 360,448-byte
+(352 KiB) budget; typed claim values and the new policy/fact checks account for
+the 21,967-byte increase over v0.13.1.
+
+### Changed
+
+- **Blob version 3** carries typed claim values, explicit per-claim disclosure
+  policy and TR5 AKI/store-admission facts. `FfiClaim.value` is now an
+  `FfiClaimValue`, `FfiClaim.disclosure` is required, and
+  `SirosBlobBuilder.set_issuer_facts` records verified issuer facts. Legacy
+  strings remain strings rather than being reparsed as JSON; legacy claims
+  without disclosure policy and registrations without issuer facts fail closed.
+- The builder omits VCTM `sd: never` claims and their object ancestors, and both
+  builder and decoder reject the nym_auth protected attributes (`ssc`, `psc`,
+  `secret_seed`, `birth_date`). Duplicate opaque credential ids and trailing or
+  duplicate-key CBOR are rejected; rendering uses the registration index.
+- Missing algorithm metadata no longer defaults to ES256/P-256. Algorithm lists
+  and ZK curve selection refuse unknown metadata.
+- Request, registration, candidate, metadata and `zkp_req` response/planner work
+  now have explicit size, count and aggregate byte budgets. Candidate metadata
+  is shared rather than cloned per candidate in the engine.
+
 ## v0.13.1 (2026-12-15) — the wallet-core security-audit re-pin
 
 Part of https://github.com/sirosfoundation/siros-wallet-core/issues/270.

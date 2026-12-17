@@ -38,8 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// lost its rule fields and the blob gained `registered` and wallet-state ids.
 /// Version 3 makes claim values typed, adds per-claim disclosure policy and
 /// records the TR5 issuer-admission facts. Older blobs remain readable: their
-/// flat values are strings, never JSON-reparsed, and their absent issuer facts
-/// refuse every named authority.
+/// flat values are strings, never JSON-reparsed, their absent disclosure
+/// policy refuses claims disclosure, and their absent issuer facts refuse
+/// every named authority.
 pub const VERSION: u32 = 3;
 
 /// Largest registration blob the matcher reads before allocating a value tree.
@@ -309,9 +310,10 @@ pub struct Claim {
     #[serde(default)]
     pub value: serde_json::Value,
     /// Whether authenticated credential metadata permits this exact claim to
-    /// be disclosed. Missing in legacy blobs, whose registered claims retain
-    /// their prior disclosable behaviour; version 3 writes it explicitly.
-    #[serde(default = "legacy_disclosable")]
+    /// be disclosed. Legacy blobs carry no such policy, so their claims fail
+    /// closed rather than being offered on an assumption; version 3 writes
+    /// the policy explicitly.
+    #[serde(default)]
     pub disclosable: bool,
     /// Human-readable label for the picker.
     #[serde(default)]
@@ -319,10 +321,6 @@ pub struct Claim {
     /// Human-readable value for the picker, when it differs from [`Self::value`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_value: Option<String>,
-}
-
-const fn legacy_disclosable() -> bool {
-    true
 }
 
 /// The nym_auth credential types whose registration projection is restricted
