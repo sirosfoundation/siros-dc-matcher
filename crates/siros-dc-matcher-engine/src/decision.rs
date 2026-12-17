@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use serde_json::{json, Map, Value};
 use siros_codec::date::Date;
 use siros_credential::Instance;
-use siros_dc_matcher_core::db::{Capability, CredentialDatabase, ZKP_REQ_CAPABILITY};
+use siros_dc_matcher_core::db::{
+    claim_is_disclosable, Capability, CredentialDatabase, ZKP_REQ_CAPABILITY,
+};
 use siros_dcql::{CredentialQuery, DcqlQuery};
 use siros_display::{proof, purpose, Locale};
 use siros_oid4vp::{RequestSignature, TransactionDataItem, UnverifiedRequest};
@@ -650,14 +652,21 @@ fn claims_rows(
             continue;
         };
         if let Some(found) = stored.claims.iter().find(|claim| {
-            claim
-                .path
-                .iter()
-                .map(String::as_str)
-                .eq(wanted.iter().copied())
+            claim_is_disclosable(stored, claim)
+                && claim
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .eq(wanted.iter().copied())
         }) {
-            let value = found.display_value.as_deref().unwrap_or(&found.value);
-            rows.push((found.display.clone(), value.to_owned()));
+            let value = found.display_value.clone().unwrap_or_else(|| {
+                found
+                    .value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| found.value.to_string())
+            });
+            rows.push((found.display.clone(), value));
         }
     }
     rows

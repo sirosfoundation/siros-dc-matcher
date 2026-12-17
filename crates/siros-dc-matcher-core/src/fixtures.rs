@@ -48,13 +48,15 @@ pub fn wallet(zk_systems: Vec<Capability>) -> CredentialDatabase {
             claims: vec![
                 Claim {
                     path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                    value: "true".into(),
+                    value: serde_json::Value::Bool(true),
+                    disclosable: true,
                     display: "Over 18".into(),
                     display_value: Some("Yes".into()),
                 },
                 Claim {
                     path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
                     value: "Johansson".into(),
+                    disclosable: true,
                     display: "Family name".into(),
                     display_value: None,
                 },
@@ -103,8 +105,9 @@ pub fn circuit(system: &str, system_id: &str, functions: Option<&str>) -> Capabi
 
 /// A wallet holding one nym_auth mdoc and the given `zkp_req` systems.
 ///
-/// The credential does carry claims, deliberately: a `zkp_req` match must
-/// disclose none of them, and a fixture without any would not notice if it did.
+/// The credential carries a permitted claim, deliberately: a `zkp_req` match
+/// must disclose none of it. The prohibited `birth_date` attribute is not a
+/// valid registration fixture; dedicated adversarial tests construct it.
 pub fn nym_wallet(systems: Vec<Capability>) -> CredentialDatabase {
     let mut profile = MatchProfile::default();
     if !systems.is_empty() {
@@ -126,9 +129,10 @@ pub fn nym_wallet(systems: Vec<Capability>) -> CredentialDatabase {
             subtitle: "Issuer".into(),
             icon: None,
             claims: vec![Claim {
-                path: vec![NYM_AUTH_DOCTYPE.into(), "birth_date".into()],
-                value: "1990-01-01".into(),
-                display: "Birth date".into(),
+                path: vec![NYM_AUTH_DOCTYPE.into(), "age_over_18".into()],
+                value: serde_json::Value::Bool(true),
+                disclosable: true,
+                display: "Over 18".into(),
                 display_value: None,
             }],
             // ES256 on P-256 for the issuer and the device key, as the mdoc
@@ -138,6 +142,7 @@ pub fn nym_wallet(systems: Vec<Capability>) -> CredentialDatabase {
             issuer_crv: Some("P-256".into()),
             holder_algs: vec!["-7".into()],
             holder_crv: Some("P-256".into()),
+            issuer_facts: Default::default(),
         },
     )
 }

@@ -10,7 +10,8 @@ use siros_dc_matcher_core::db::{Claim, Credential, CredentialDatabase, MatchProf
 use siros_dc_matcher_core::fixtures;
 use siros_dc_matcher_ffi::matching::{match_dc_api_request, match_dcql, zkp_req_plan, MatchError};
 use siros_dc_matcher_ffi::{
-    BlobError, FfiAlgorithms, FfiCapability, FfiCredential, SirosBlobBuilder,
+    BlobError, FfiAlgorithms, FfiCapability, FfiClaimValue, FfiCredential, FfiDisclosure,
+    SirosBlobBuilder,
 };
 
 const MDL: &str = "org.iso.18013.5.1.mDL";
@@ -325,7 +326,8 @@ fn identical_licences(n: usize) -> Vec<u8> {
             icon: None,
             claims: vec![Claim {
                 path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                value: "true".into(),
+                value: serde_json::Value::Bool(true),
+                disclosable: true,
                 display: "Over 18".into(),
                 display_value: Some("Yes".into()),
             }],
@@ -420,9 +422,10 @@ fn nym_blob_with(algorithms: FfiAlgorithms) -> Vec<u8> {
         credential_id: Some(9),
         instance_id: Some(9),
         claims: vec![siros_dc_matcher_ffi::FfiClaim {
-            path: vec![NYM.into(), "birth_date".into()],
-            value: "1990-01-01".into(),
-            display: "Birth date".into(),
+            path: vec![NYM.into(), "age_over_18".into()],
+            value: FfiClaimValue::Boolean(true),
+            disclosure: FfiDisclosure::Allowed,
+            display: "Over 18".into(),
             display_value: None,
         }],
     });
@@ -679,7 +682,8 @@ fn the_registered_algorithms_meet_the_verifiers_lists() {
             instance_id: Some(7),
             claims: vec![siros_dc_matcher_ffi::FfiClaim {
                 path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                value: "true".into(),
+                value: FfiClaimValue::Boolean(true),
+                disclosure: FfiDisclosure::Allowed,
                 display: "Over 18".into(),
                 display_value: None,
             }],

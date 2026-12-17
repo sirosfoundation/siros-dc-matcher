@@ -129,6 +129,7 @@ fn pid_with(issuer: Option<&str>, holder: &[&str]) -> CredentialDatabase {
         claims: vec![Claim {
             path: vec!["given_name".into()],
             value: "Erika".into(),
+            disclosable: true,
             display: "Given name".into(),
             display_value: None,
         }],

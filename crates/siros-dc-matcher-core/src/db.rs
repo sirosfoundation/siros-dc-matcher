@@ -35,13 +35,12 @@ use std::collections::BTreeMap;
 /// `#[serde(default)]` throughout this module is for.
 ///
 /// Version 2 (the switch to the wallet core's matching): the match profile
-/// lost its rule fields — the protocols, the format mappings, the `meta`
-/// operators — because the rules became code in the engine, and an older
-/// matcher reading a version-2 blob would apply its defaults to a
-/// registration that no longer carries the rules it needs, declining
-/// everything with nothing said. The blob also gained `registered`, the
-/// registration's proof date, and the per-credential wallet-state ids.
-pub const VERSION: u32 = 2;
+/// lost its rule fields and the blob gained `registered` and wallet-state ids.
+/// Version 3 makes claim values typed, adds per-claim disclosure policy and
+/// records the TR5 issuer-admission facts. Older blobs remain readable: their
+/// flat values are strings, never JSON-reparsed, and their absent issuer facts
+/// refuse every named authority.
+pub const VERSION: u32 = 3;
 
 /// The `zkp_req` capability family: one entry per proof system the wallet
 /// can prove with.
@@ -201,6 +200,37 @@ pub struct Credential {
     /// [`issuer_crv`]: Self::issuer_crv
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holder_crv: Option<String>,
+    /// The issuer-admission facts established by the wallet at registration
+    /// (TR5). Empty in versions 1 and 2, which therefore fail closed whenever
+    /// a query names `trusted_authorities`.
+    #[serde(default, skip_serializing_if = "IssuerFacts::is_empty")]
+    pub issuer_facts: IssuerFacts,
+}
+
+/// The issuer facts a query's `trusted_authorities` can be compared with.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct IssuerFacts {
+    /// AuthorityKeyIdentifier keyIdentifier bytes named by the issuer chain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_identifiers: Vec<serde_bytes::ByteBuf>,
+    /// Exact trust-store entries which admitted the issuer at registration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stores: Vec<StoreAdmission>,
+}
+
+impl IssuerFacts {
+    fn is_empty(&self) -> bool {
+        self.key_identifiers.is_empty() && self.stores.is_empty()
+    }
+}
+
+/// One exact trust-store admission fact (OpenID4VP 1.0 §6.1.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreAdmission {
+    /// The authority type: `etsi_tl` or `openid_federation`.
+    pub kind: String,
+    /// The authority value admitted by the wallet's trust evaluation.
+    pub value: String,
 }
 
 /// A slice of [`CredentialDatabase::icons`].
@@ -225,20 +255,65 @@ pub struct Claim {
     /// re-splitting loses the boundary and silently mis-parses every ISO
     /// namespace.
     pub path: Vec<String>,
-    /// The value, for DCQL `values` filtering.
+    /// The typed value, for DCQL `values` filtering (OpenID4VP 1.0 §6.3).
+    /// Display text is separate and is never parsed to infer this type.
     ///
-    /// A string rather than an arbitrary CBOR item: DCQL compares claim values
-    /// to JSON literals from the query, so the comparison happens in string
-    /// space either way, and keeping it flat avoids a second value model that
-    /// would have to agree with `serde_json`'s in every edge case.
+    /// Version 1 and 2 strings decode as JSON strings. Their historical
+    /// representation is ambiguous, so treating them as strings is the only
+    /// fail-closed migration; version 3 writes booleans and numbers natively.
     #[serde(default)]
-    pub value: String,
+    pub value: serde_json::Value,
+    /// Whether authenticated credential metadata permits this exact claim to
+    /// be disclosed. Missing in legacy blobs, whose registered claims retain
+    /// their prior disclosable behaviour; version 3 writes it explicitly.
+    #[serde(default = "legacy_disclosable")]
+    pub disclosable: bool,
     /// Human-readable label for the picker.
     #[serde(default)]
     pub display: String,
     /// Human-readable value for the picker, when it differs from [`Self::value`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_value: Option<String>,
+}
+
+const fn legacy_disclosable() -> bool {
+    true
+}
+
+/// The nym_auth credential types whose registration projection is restricted
+/// by the nym_auth rulebook's undisclosable-attribute table.
+pub const NYM_AUTH_TYPES: [&str; 2] = [
+    "eu.europa.ec.eudi.nym_auth.1",
+    "eu.europa.ec.eudi.nym_auth.bbs.1",
+];
+
+/// The nym_auth attributes which must never cross into a picker projection.
+pub const NYM_AUTH_UNDISCLOSABLE: [&str; 4] = ["ssc", "psc", "secret_seed", "birth_date"];
+
+/// Whether `path` is a prohibited attribute of the nym_auth credential whose
+/// `doctype` or `vct` is supplied. Checking every component also covers an
+/// auxiliary object nested below a namespace or top-level claim.
+#[must_use]
+pub fn is_nym_auth_prohibited(doctype: Option<&str>, vct: Option<&str>, path: &[String]) -> bool {
+    let is_nym = doctype.is_some_and(|ty| NYM_AUTH_TYPES.contains(&ty))
+        || vct.is_some_and(|ty| NYM_AUTH_TYPES.contains(&ty));
+    is_nym
+        && path
+            .iter()
+            .any(|component| NYM_AUTH_UNDISCLOSABLE.contains(&component.as_str()))
+}
+
+/// Whether a registered claim may be selected for matching and disclosure.
+/// This is checked again in the engine so a directly constructed database has
+/// the same defence as a decoded one.
+#[must_use]
+pub fn claim_is_disclosable(credential: &Credential, claim: &Claim) -> bool {
+    claim.disclosable
+        && !is_nym_auth_prohibited(
+            credential.doctype.as_deref(),
+            credential.vct.as_deref(),
+            &claim.path,
+        )
 }
 
 /// Why a blob could not be read.
@@ -254,6 +329,15 @@ pub enum DecodeError {
     /// is corrupt".
     #[error("credential blob version {0} is newer than this matcher")]
     UnsupportedVersion(u32),
+    /// A nym_auth registration contains an attribute the rulebook prohibits
+    /// from crossing into the OS picker projection.
+    #[error("credential {credential_id} registers prohibited nym_auth attribute {path:?}")]
+    ProhibitedClaim {
+        /// The opaque id of the offending credential.
+        credential_id: String,
+        /// The prohibited claim path.
+        path: Vec<String>,
+    },
 }
 
 impl CredentialDatabase {
@@ -291,6 +375,20 @@ impl CredentialDatabase {
         let db: Self = ciborium::from_reader(bytes).map_err(|_| DecodeError::Malformed)?;
         if db.version > VERSION {
             return Err(DecodeError::UnsupportedVersion(db.version));
+        }
+        for credential in &db.credentials {
+            if let Some(claim) = credential.claims.iter().find(|claim| {
+                is_nym_auth_prohibited(
+                    credential.doctype.as_deref(),
+                    credential.vct.as_deref(),
+                    &claim.path,
+                )
+            }) {
+                return Err(DecodeError::ProhibitedClaim {
+                    credential_id: credential.id.clone(),
+                    path: claim.path.clone(),
+                });
+            }
         }
         Ok(db)
     }
@@ -341,6 +439,7 @@ mod tests {
                 claims: vec![Claim {
                     path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
                     value: "Johansson".into(),
+                    disclosable: true,
                     display: "Family name".into(),
                     display_value: None,
                 }],
@@ -350,6 +449,7 @@ mod tests {
                 issuer_crv: Some("P-384".into()),
                 holder_algs: vec!["-35".into()],
                 holder_crv: Some("P-384".into()),
+                issuer_facts: IssuerFacts::default(),
             }],
             icons: vec![0xDE, 0xAD, 0xBE, 0xEF],
         }

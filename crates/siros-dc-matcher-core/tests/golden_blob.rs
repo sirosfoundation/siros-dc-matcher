@@ -21,7 +21,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use siros_dc_matcher_core::db::{
-    Capability, Claim, Credential, CredentialDatabase, IconRef, MatchProfile, VERSION,
+    Capability, Claim, Credential, CredentialDatabase, IconRef, IssuerFacts, MatchProfile,
+    StoreAdmission, VERSION,
 };
 
 /// A blob exercising every field the format has.
@@ -75,18 +76,26 @@ fn reference_database() -> CredentialDatabase {
                     // Dotted ISO namespace kept as one element on purpose.
                     path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
                     value: "Johansson".into(),
+                    disclosable: true,
                     display: "Family name".into(),
                     display_value: None,
                 },
                 Claim {
                     path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                    value: "true".into(),
+                    value: serde_json::Value::Bool(true),
+                    disclosable: true,
                     display: "Over 18".into(),
                     display_value: Some("Yes".into()),
                 },
             ],
-            // No algorithm fields: absent ones are not written, so the
-            // golden bytes predate them unchanged.
+            issuer_facts: IssuerFacts {
+                key_identifiers: vec![serde_bytes::ByteBuf::from(vec![1, 2, 3])],
+                stores: vec![StoreAdmission {
+                    kind: "etsi_tl".into(),
+                    value: "https://trust.example/list".into(),
+                }],
+            },
+            // No algorithm fields: absent ones are not written.
             ..Credential::default()
         }],
         icons: vec![0x89, 0x50, 0x4E, 0x47],
@@ -94,7 +103,7 @@ fn reference_database() -> CredentialDatabase {
 }
 
 fn golden_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/credential_database_v2.cbor")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/credential_database_v3.cbor")
 }
 
 #[test]
