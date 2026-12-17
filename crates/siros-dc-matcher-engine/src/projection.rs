@@ -1,8 +1,6 @@
 //! The registration projection: the registered blob's credentials as the
 //! wallet core's matching reads them (K1 → K2).
 
-use std::convert::Infallible;
-
 use rustc_hash::FxHasher;
 use serde_json::Value;
 use siros_credential::{EntryRef, Format, Instance};
@@ -67,30 +65,33 @@ impl Instance for Registered<'_> {
 
 /// The registration's answer to a query's `trusted_authorities` (TR3).
 ///
-/// The wallet judged the issuer when it stored the credential, and the
-/// projection records the verdict rather than the facts: nothing about a
-/// credential the wallet did not register can reach the picker, so "the
-/// wallet registered it" is the admission the blob can honestly give.
-/// Issuer facts arrive with the blob's next version, and with them real
-/// admission.
+/// Version 1 and 2 blobs carry no issuer facts. Until a versioned projection
+/// records the AKI and store-admission facts described by TR5, every named
+/// authority is unknown and therefore refuses. A query without
+/// `trusted_authorities` remains unconstrained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Registration;
 
-impl Issuer for Registration {
-    type Refusal = Infallible;
+/// An issuer fact the current registration cannot establish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the registration carries no issuer admission facts")]
+pub struct AdmissionFactsMissing;
 
-    fn names(&self, _key_identifier: &KeyIdentifier) -> Result<(), Infallible> {
-        Ok(())
+impl Issuer for Registration {
+    type Refusal = AdmissionFactsMissing;
+
+    fn names(&self, _key_identifier: &KeyIdentifier) -> Result<(), Self::Refusal> {
+        Err(AdmissionFactsMissing)
     }
 
-    fn admitted_by(&self, _authority: &StoreAuthority) -> Result<(), Infallible> {
-        Ok(())
+    fn admitted_by(&self, _authority: &StoreAuthority) -> Result<(), Self::Refusal> {
+        Err(AdmissionFactsMissing)
     }
 }
 
 impl MatchCredential for Registered<'_> {
     type Admission = Admission;
-    type Unadmitted = Unadmitted<Infallible>;
+    type Unadmitted = Unadmitted<AdmissionFactsMissing>;
     /// The projection needs nothing beside the credential: it carries its
     /// admission, or the registration's verdict in its place.
     type Trust = ();
