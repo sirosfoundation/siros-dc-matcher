@@ -159,8 +159,8 @@ fn run(input: &Input<'_>, sets: &mut impl SetSink) {
             .iter()
             .map(|member| {
                 db.credentials
-                    .iter()
-                    .find(|c| c.id == member.credential_id)
+                    .get(member.registration)
+                    .filter(|credential| credential.id == member.credential_id)
                     .map(|credential| (member, credential))
             })
             .collect();

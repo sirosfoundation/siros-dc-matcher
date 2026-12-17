@@ -189,6 +189,8 @@ pub struct OfferMember {
     pub candidate: usize,
     /// The wallet's registered identifier.
     pub credential_id: String,
+    /// Exact position in [`CredentialDatabase::credentials`], for rendering.
+    pub registration: usize,
     /// The pick payload (K3): `{"offer": position, "query": id,
     /// "credential": credentialId}`, naming the wallet-state id the blob
     /// registered.
@@ -330,7 +332,12 @@ fn run(
     policy: Result<(), RequestRefusal>,
     client_metadata: Option<&Value>,
 ) -> Decision {
-    let credentials: Vec<Registered> = db.credentials.iter().filter_map(Registered::of).collect();
+    let credentials: Vec<Registered> = db
+        .credentials
+        .iter()
+        .enumerate()
+        .filter_map(|(index, stored)| Registered::at(stored, index))
+        .collect();
     let (systems, date) = proof_inputs(db);
 
     let answered = Matching::new(asked, &credentials, &(), &[], &systems, date, policy).answer(
@@ -470,6 +477,7 @@ fn run(
                         query: member.query().value(),
                         candidate: placed,
                         credential_id: found.credential().id().to_owned(),
+                        registration: found.credential().registration(),
                         pick,
                         data: entry_data(view, &protocol, position, query_id.as_str()),
                         rows: view.rows.clone(),

@@ -36,7 +36,7 @@
     )
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use siros_dc_matcher_core::db::{
@@ -85,6 +85,9 @@ pub enum BlobError {
         /// The credential holding the invalid value.
         credential_id: String,
     },
+    /// Two credentials use the same opaque id.
+    #[error("credential id {0:?} is registered more than once")]
+    DuplicateCredentialId(String),
 }
 
 /// A typed claim value. Display formatting never determines its JSON type.
@@ -372,6 +375,16 @@ impl SirosBlobBuilder {
     /// credential that was never added. `Encoding` if serialisation fails.
     pub fn build(&self) -> Result<Vec<u8>, BlobError> {
         let s = self.state();
+
+        let mut ids = BTreeSet::new();
+        if let Some(duplicate) = s
+            .credentials
+            .iter()
+            .map(|credential| credential.id.as_str())
+            .find(|id| !ids.insert(*id))
+        {
+            return Err(BlobError::DuplicateCredentialId(duplicate.to_owned()));
+        }
 
         let mut icons = Vec::new();
         let mut offsets: BTreeMap<&str, IconRef> = BTreeMap::new();

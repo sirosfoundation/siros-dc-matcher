@@ -69,3 +69,16 @@ fn sd_never_values_and_their_object_ancestors_never_reach_the_os_blob() {
         .collect();
     assert_eq!(paths, [vec!["public".to_owned()]]);
 }
+
+#[test]
+fn duplicate_opaque_credential_ids_never_reach_the_registry() {
+    let builder = SirosBlobBuilder::new();
+    builder.add_credential(credential("org.example.first", vec![]));
+    let mut second = credential("org.example.second", vec![]);
+    second.id = "credential".into();
+    builder.add_credential(second);
+    assert!(matches!(
+        builder.build(),
+        Err(BlobError::DuplicateCredentialId(id)) if id == "credential"
+    ));
+}

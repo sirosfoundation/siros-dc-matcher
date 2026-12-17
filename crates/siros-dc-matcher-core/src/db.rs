@@ -26,7 +26,7 @@
 //! stated plainly in the README rather than left to be rediscovered.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Format version of the blob.
 ///
@@ -52,6 +52,44 @@ pub const ZKP_REQ_CAPABILITY: &str = "zkp_req";
 /// served match nothing since the mdoc ZK path retired.
 pub const ZK_CAPABILITY: &str = "zk_system";
 
+/// Decode a map without Serde's last-value-wins behaviour for a repeated key.
+/// Two different encodings of the same decoded text key are duplicates too.
+fn unique_string_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Visitor<V>(std::marker::PhantomData<V>);
+
+    impl<'de, V> serde::de::Visitor<'de> for Visitor<V>
+    where
+        V: Deserialize<'de>,
+    {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map with unique text keys")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut values = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, V>()? {
+                if values.insert(key.clone(), value).is_some() {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate decoded map key {key:?}"
+                    )));
+                }
+            }
+            Ok(values)
+        }
+    }
+
+    deserializer.deserialize_map(Visitor(std::marker::PhantomData))
+}
+
 /// What a registration carries beside its credentials: the debug flag and
 /// the proof systems the wallet registered.
 ///
@@ -71,7 +109,7 @@ pub struct MatchProfile {
     /// The proof systems the wallet registered, by capability family.
     /// [`ZKP_REQ_CAPABILITY`] names one entry per system the wallet can
     /// prove with; the engine maps them to the systems in code.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_string_map")]
     pub capabilities: BTreeMap<String, Vec<Capability>>,
 }
 
@@ -81,7 +119,7 @@ pub struct Capability {
     /// The system, e.g. `longfellow-libzk-v1`.
     pub system: String,
     /// The system's registration parameters, as string pairs.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "unique_string_map")]
     pub params: BTreeMap<String, String>,
 }
 
@@ -334,6 +372,9 @@ pub enum DecodeError {
         /// The prohibited claim path.
         path: Vec<String>,
     },
+    /// Two credentials have the same opaque id, making rendering ambiguous.
+    #[error("credential id {0:?} is registered more than once")]
+    DuplicateCredentialId(String),
 }
 
 impl CredentialDatabase {
@@ -368,11 +409,19 @@ impl CredentialDatabase {
     /// Both are ordinary conditions in the picker, not exceptional ones: the
     /// matcher reports no entries and the user sees no wallet.
     pub fn from_cbor(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let db: Self = ciborium::from_reader(bytes).map_err(|_| DecodeError::Malformed)?;
+        let mut reader = std::io::Cursor::new(bytes);
+        let db: Self = ciborium::from_reader(&mut reader).map_err(|_| DecodeError::Malformed)?;
+        if reader.position() != bytes.len() as u64 {
+            return Err(DecodeError::Malformed);
+        }
         if db.version > VERSION {
             return Err(DecodeError::UnsupportedVersion(db.version));
         }
+        let mut ids = BTreeSet::new();
         for credential in &db.credentials {
+            if !ids.insert(credential.id.as_str()) {
+                return Err(DecodeError::DuplicateCredentialId(credential.id.clone()));
+            }
             if let Some(claim) = credential.claims.iter().find(|claim| {
                 is_nym_auth_prohibited(
                     credential.doctype.as_deref(),

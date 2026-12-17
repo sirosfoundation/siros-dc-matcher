@@ -76,6 +76,27 @@ fn sd_never_claims_are_neither_matched_nor_returned_for_disclosure() {
 }
 
 #[test]
+fn offer_members_carry_the_exact_registration_reference() {
+    let mut db = wallet(Vec::new());
+    let mut second = db.credentials[0].clone();
+    second.id = "mdl-2".into();
+    second.credential_id = Some(8);
+    second.instance_id = Some(8);
+    second.claims[1].value = Value::String("Second".into());
+    db.credentials.push(second);
+    let query = json!({"credentials": [{
+        "id": "mdl", "format": "mso_mdoc",
+        "meta": {"doctype_value": "org.iso.18013.5.1.mDL"},
+        "claims": [{"path": family_path(), "values": ["Second"]}],
+    }]});
+    let query = DcqlQuery::parse(&query).expect("the query parses");
+    let decision = decide_dcql(&db, &query);
+    let member = &decision.offers[0].members[0];
+    assert_eq!(member.credential_id, "mdl-2");
+    assert_eq!(member.registration, 1);
+}
+
+#[test]
 fn sd_never_covers_nested_descendants_ancestors_and_wildcards() {
     let mut db = wallet(Vec::new());
     let credential = &mut db.credentials[0];

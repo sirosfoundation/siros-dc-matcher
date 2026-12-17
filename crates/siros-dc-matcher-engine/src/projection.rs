@@ -22,6 +22,7 @@ pub struct Registered<'a> {
     stored: &'a Stored,
     entry: EntryRef,
     format: Format,
+    registration: usize,
 }
 
 impl<'a> Registered<'a> {
@@ -30,6 +31,13 @@ impl<'a> Registered<'a> {
     /// all rather than matched by accident.
     #[must_use]
     pub fn of(stored: &'a Stored) -> Option<Self> {
+        Self::at(stored, 0)
+    }
+
+    /// The projection at `registration`, its exact position in the database.
+    /// Rendering uses this reference rather than resolving an opaque id.
+    #[must_use]
+    pub fn at(stored: &'a Stored, registration: usize) -> Option<Self> {
         let format = match stored.format.as_str() {
             "mso_mdoc" => Format::Mdoc,
             "dc+sd-jwt" | "vc+sd-jwt" => Format::SdJwtVc,
@@ -39,7 +47,14 @@ impl<'a> Registered<'a> {
             stored,
             entry: entry_of(stored),
             format,
+            registration,
         })
+    }
+
+    /// This credential's position in the registration database.
+    #[must_use]
+    pub fn registration(&self) -> usize {
+        self.registration
     }
 
     /// The wallet's registered identifier for this credential, opaque to
