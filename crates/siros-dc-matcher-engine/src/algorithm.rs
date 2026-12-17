@@ -334,8 +334,8 @@ fn accepts(listed: Identifier<'_>, carried: Identifier<'_>, crv: Option<&str>) -
             .is_some_and(|row| carried.on_curve(crv) == Some(row))
 }
 
-/// The signature algorithms of a registered credential, as the checks read
-/// them: what the wallet registered, or the transition default.
+/// The signature algorithms of a registered credential. Missing metadata stays
+/// unknown; an algorithm-dependent decision never invents a key or algorithm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Algorithms<'a> {
     /// The `alg` of the issuer's signature.
@@ -349,43 +349,16 @@ pub struct Algorithms<'a> {
 }
 
 impl<'a> Algorithms<'a> {
-    /// The algorithms of `credential`.
-    ///
-    /// **TEMPORARY transition default.** A credential that registered no
-    /// algorithm at all — none of the four fields — reads as ESP256 on
-    /// P-256 for the issuer and the holder key, in its format's identifiers
-    /// (COSE `-7` for an mdoc, JOSE `ES256` for an SD-JWT VC), as
-    /// go-zk-circuits' catalog treats an entry without algorithms. It is
-    /// removed once both SDKs call `set_algorithms`
-    /// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
-    /// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). A
-    /// registration with any field set is read as registered: a partial or
-    /// malformed one refuses.
+    /// The algorithms of `credential`, exactly as registered. OpenID4VP 1.0
+    /// Appendix B constrains actual header values, so an absent value cannot
+    /// satisfy an algorithm list; ZK circuit selection likewise fails closed.
     #[must_use]
     pub fn of(credential: &'a Credential) -> Self {
-        let registered = Self {
+        Self {
             issuer_alg: credential.issuer_alg.as_deref(),
             issuer_crv: credential.issuer_crv.as_deref(),
             holder_algs: credential.holder_algs.iter().map(String::as_str).collect(),
             holder_crv: credential.holder_crv.as_deref(),
-        };
-        if registered.issuer_alg.is_some()
-            || registered.issuer_crv.is_some()
-            || !registered.holder_algs.is_empty()
-            || registered.holder_crv.is_some()
-        {
-            return registered;
-        }
-        let es256 = match credential.format.as_str() {
-            "mso_mdoc" => "-7",
-            "dc+sd-jwt" | "vc+sd-jwt" => "ES256",
-            _ => return registered,
-        };
-        Self {
-            issuer_alg: Some(es256),
-            issuer_crv: Some("P-256"),
-            holder_algs: vec![es256],
-            holder_crv: Some("P-256"),
         }
     }
 }

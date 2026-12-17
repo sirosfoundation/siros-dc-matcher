@@ -171,12 +171,8 @@ pub struct Credential {
     /// The matcher compares it with the verifier's `sd-jwt_alg_values` or
     /// `issuerauth_alg_values` (OpenID4VP 1.0, Appendix B).
     ///
-    /// A credential that registers none of the four algorithm fields reads
-    /// as ES256 on P-256 for both keys: a TEMPORARY transition default,
-    /// removed once both SDKs register them
-    /// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
-    /// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). A
-    /// partial registration is not defaulted, and refuses.
+    /// Missing algorithm metadata stays unknown. A verifier algorithm list or
+    /// ZK curve decision refuses it rather than assuming ES256/P-256.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuer_alg: Option<String>,
     /// The curve of the issuer's key, by its JOSE `crv` name (`P-256`;

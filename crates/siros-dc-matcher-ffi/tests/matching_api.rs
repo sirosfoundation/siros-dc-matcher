@@ -722,10 +722,9 @@ fn the_registered_algorithms_meet_the_verifiers_lists() {
     assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-51])));
     assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-35])));
     assert!(!satisfiable(pid_blob(Some(es384)), json!([-9])));
-    // No algorithms registered: the TEMPORARY transition default reads it
-    // as ESP256 on P-256 — an ES256 list matches, an ES384-only one does
-    // not (siros-sdk-kotlin#474, siros-sdk-swift#330).
-    assert!(satisfiable(pid_blob(None), json!([-9])));
+    // No algorithms registered: unknown, so neither an ES256 nor ES384 list
+    // may manufacture a match for the real credential.
+    assert!(!satisfiable(pid_blob(None), json!([-9])));
     assert!(!satisfiable(pid_blob(None), json!([-51])));
     // A partial registration is not defaulted.
     let partial = FfiAlgorithms {
@@ -748,9 +747,8 @@ fn algorithms_for_an_unknown_credential_are_refused() {
 }
 
 /// A mixed pair — a P-384 issuer with a P-256 device key — has no circuit
-/// among the systems in code, so it is offered no proof. Nothing registered
-/// reads as P-256 for both keys (the TEMPORARY transition default); a
-/// partial registration is refused.
+/// among the systems in code, so it is offered no proof. Missing and partial
+/// registrations are unknown and refused too.
 #[test]
 fn zk_eligibility_follows_the_catalog_curves() {
     let mixed = FfiAlgorithms {
@@ -766,7 +764,7 @@ fn zk_eligibility_follows_the_catalog_curves() {
         nym_request(nym_query()),
     )
     .expect("matched");
-    assert!(out.satisfiable);
+    assert!(!out.satisfiable);
     let partial = FfiAlgorithms {
         holder_crv: Some("P-256".into()),
         ..FfiAlgorithms::default()

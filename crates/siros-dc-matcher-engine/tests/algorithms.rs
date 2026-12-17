@@ -435,9 +435,8 @@ fn zk_eligibility_follows_the_catalog_curves() {
         // A partial registration is refused, not completed with P-256.
         (None, p256, Some("zkp_curves_unknown")),
         (p256, None, Some("zkp_curves_unknown")),
-        // Nothing registered: the TEMPORARY transition default, ESP256 on
-        // P-256 for both keys (see `algorithm::Algorithms::of`).
-        (None, None, None),
+        // Nothing registered: unknown curves, never an invented P-256 pair.
+        (None, None, Some("zkp_curves_unknown")),
         // The wallet core's ZK path reads IssuerAuth headers -7 and -35
         // only: a fully-specified -9 header is offered no proof.
         (Some(("-9", "P-256")), p256, Some("zkp_curves_unknown")),
@@ -521,63 +520,46 @@ fn an_offer_beyond_the_wallets_cap_is_not_offered() {
     );
 }
 
-// --- the TEMPORARY transition default -----------------------------------
-//
-// A credential that registered no algorithm reads as ESP256 on P-256 for
-// the issuer and the holder key, until both SDKs call `set_algorithms`
-// (https://github.com/sirosfoundation/siros-sdk-kotlin/issues/474,
-// https://github.com/sirosfoundation/siros-sdk-swift/issues/330). Remove
-// these tests with the default.
+// --- unknown algorithm metadata -----------------------------------------
 
-/// With nothing registered, ES256 lists match and an ES384-only list does
-/// not: the default is ES256, never "anything".
+/// With nothing registered, even an ES256/COSE -7 list cannot match: the
+/// actual credential could be ES384/P-384, so the only sound verdict is
+/// `issuer_algorithm_unknown` (OpenID4VP 1.0 Appendix B).
 #[test]
-fn an_unregistered_mdoc_reads_as_es256() {
+fn an_unregistered_mdoc_does_not_invent_es256() {
     let db = wallet(Vec::new());
     assert!(db.credentials[0].issuer_alg.is_none() && db.credentials[0].holder_algs.is_empty());
-    for (issuer, device, expected) in [
-        (json!([-7]), json!([-7]), None),
-        (json!([-9]), json!([-9]), None),
-        (
-            json!([-51]),
-            json!([-7]),
-            Some("issuer_algorithm_not_accepted"),
-        ),
-        (
-            json!([-7]),
-            json!([-35, -51]),
-            Some("holder_algorithm_not_accepted"),
-        ),
+    for (issuer, device) in [
+        (json!([-7]), json!([-7])),
+        (json!([-9]), json!([-9])),
+        (json!([-51]), json!([-7])),
+        (json!([-7]), json!([-35, -51])),
     ] {
         let request = unsigned_with(mdl_query(), mdoc_lists(issuer.clone(), device.clone()));
         assert_eq!(
             declined(&db, &request).as_deref(),
-            expected,
+            Some("issuer_algorithm_unknown"),
             "{issuer} / {device}"
         );
     }
 }
 
-/// The same for an SD-JWT VC, against B.3.4's example lists and an
-/// ES384-only verifier.
+/// The same fail-closed rule applies to an SD-JWT VC's JOSE algorithm list.
 #[test]
-fn an_unregistered_sd_jwt_reads_as_es256() {
+fn an_unregistered_sd_jwt_does_not_invent_es256() {
     let db = pid_with(None, &[]);
     let lists = |issuer: Value, holder: Value| {
         json!({"vp_formats_supported": {"dc+sd-jwt": {
             "sd-jwt_alg_values": issuer, "kb-jwt_alg_values": holder,
         }}})
     };
-    let example = unsigned_with(
-        pid_query(),
-        lists(json!(["ES256", "ES384"]), json!(["ES256", "ES384"])),
-    );
-    assert_eq!(declined(&db, &example), None);
-    let es384 = unsigned_with(pid_query(), lists(json!(["ES384"]), json!(["ES384"])));
-    assert_eq!(
-        declined(&db, &es384).as_deref(),
-        Some("issuer_algorithm_not_accepted")
-    );
+    for listed in [json!(["ES256", "ES384"]), json!(["ES384"])] {
+        let request = unsigned_with(pid_query(), lists(listed.clone(), listed));
+        assert_eq!(
+            declined(&db, &request).as_deref(),
+            Some("issuer_algorithm_unknown")
+        );
+    }
 }
 
 /// The default applies only when nothing is registered: a partial

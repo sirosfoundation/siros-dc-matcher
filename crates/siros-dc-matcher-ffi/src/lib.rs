@@ -184,10 +184,9 @@ pub struct FfiCredential {
 /// credential only when they include these, and a `zkp_req` proof needs a
 /// circuit for the issuer and device curves.
 ///
-/// A credential with no `set_algorithms` call reads as ES256 on P-256 for
-/// both keys: a TEMPORARY transition default, removed once both SDKs call
-/// it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
-/// not defaulted, and refuses.
+/// Populate every value from the credential's actual IssuerAuth/JOSE and
+/// holder-key metadata. Missing values stay unknown: an algorithm list or ZK
+/// curve decision refuses them instead of assuming ES256/P-256.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FfiAlgorithms {
     /// The `alg` of the issuer's signature.

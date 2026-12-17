@@ -756,8 +756,8 @@ fn scalar_meta(query: &CredentialQuery) -> BTreeMap<String, String> {
 }
 
 /// The issuer and device curves of a registered mdoc, as the circuit
-/// catalog names them; `None` when either is unregistered (beyond the
-/// transition default) or no curve a circuit is built for.
+/// catalog names them; `None` when either is unregistered or no curve a
+/// circuit is built for.
 ///
 /// The issuer curve follows wallet-core's own rule for the IssuerAuth
 /// header (`Curve::of_cose_algorithm`: `-7` is P-256, `-35` P-384), so the
@@ -767,8 +767,6 @@ fn circuit_curves(stored: &siros_dc_matcher_core::db::Credential) -> Option<Circ
     if stored.format != "mso_mdoc" {
         return None;
     }
-    // Includes the TEMPORARY transition default for a credential that
-    // registered no algorithm (see `algorithm::Algorithms::of`).
     let algorithms = algorithm::Algorithms::of(stored);
     let issuer = Curve::of_cose_algorithm(algorithms.issuer_alg?.parse().ok()?)?;
     if algorithms
