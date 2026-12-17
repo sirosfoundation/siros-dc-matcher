@@ -961,7 +961,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 62909.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 4173.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 38171.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_algorithms() != 28687.toShort()) {
@@ -1443,12 +1443,13 @@ public interface SirosBlobBuilderInterface {
      * # Errors
      *
      * In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-     * `BlobException`. Either way there are two variants.
+     * `BlobException`.
      *
-     * `UnknownIcon` when a credential names an icon that was never added — a
-     * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `UnknownCredential` when algorithms were set for a
-     * credential that was never added. `Encoding` if serialisation fails.
+     * `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+     * metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+     * attribute, `DuplicateCredentialId` ambiguous rendering identity,
+     * `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+     * failure.
      */
     fun `build`(): kotlin.ByteArray
     
@@ -1668,12 +1669,13 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
      * # Errors
      *
      * In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-     * `BlobException`. Either way there are two variants.
+     * `BlobException`.
      *
-     * `UnknownIcon` when a credential names an icon that was never added — a
-     * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `UnknownCredential` when algorithms were set for a
-     * credential that was never added. `Encoding` if serialisation fails.
+     * `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+     * metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+     * attribute, `DuplicateCredentialId` ambiguous rendering identity,
+     * `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+     * failure.
      */
     @Throws(BlobException::class)override fun `build`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(

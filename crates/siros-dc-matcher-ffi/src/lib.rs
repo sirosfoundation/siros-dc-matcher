@@ -367,12 +367,13 @@ impl SirosBlobBuilder {
     /// # Errors
     ///
     /// In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-    /// `BlobException`. Either way there are two variants.
+    /// `BlobException`.
     ///
-    /// `UnknownIcon` when a credential names an icon that was never added — a
-    /// dangling reference would otherwise cost that credential its picture
-    /// with nothing said. `UnknownCredential` when algorithms were set for a
-    /// credential that was never added. `Encoding` if serialisation fails.
+    /// `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+    /// metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+    /// attribute, `DuplicateCredentialId` ambiguous rendering identity,
+    /// `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+    /// failure.
     pub fn build(&self) -> Result<Vec<u8>, BlobError> {
         let s = self.state();
 
