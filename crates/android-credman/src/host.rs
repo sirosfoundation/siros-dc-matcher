@@ -6,6 +6,9 @@ use crate::levels::{Credman, Credman2, Credman4, V1, V4};
 use crate::set::Sent;
 use crate::sets_on_host::EntrySets;
 
+/// Largest host credential buffer allocated by the matcher (8 MiB).
+pub const CREDENTIALS_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 /// The host of one matcher invocation: the verifier's request, the wallet's
 /// credentials, the calling app, the standalone entries, and the entry sets
 /// from [`Host::entry_sets`]. [`Host::credman`] gives the host's functions
@@ -115,10 +118,11 @@ impl Host {
     /// was asked for.
     pub fn credentials(&self) -> Vec<u8> {
         let size = self.credentials_size();
-        // The blob is the matcher's only input besides the request. A size
-        // the module cannot allocate leaves nothing to match against: past
-        // `isize::MAX` the allocation panics, below it a failed allocation
-        // aborts.
+        // Refuse before allocating from the host-reported length. The empty
+        // blob follows the ordinary undecodable-registration path.
+        if size > CREDENTIALS_MAX_BYTES {
+            return Vec::new();
+        }
         let mut blob = vec![0; size];
         let mut delivered = 0;
         while let Some(rest) = blob.get_mut(delivered..).filter(|rest| !rest.is_empty()) {

@@ -297,6 +297,15 @@ fn a_non_string_purpose_is_rendered_not_dropped() {
 }
 
 #[test]
+fn oversized_bare_dcql_is_an_error_before_json_parsing() {
+    let query = " ".repeat(1024 * 1024 + 1);
+    assert!(matches!(
+        match_dcql(blob(), query),
+        Err(MatchError::Request { reason }) if reason == "request_size_budget_exceeded"
+    ));
+}
+
+#[test]
 fn a_duplicated_credential_query_id_is_a_request_error() {
     let query = json!({
         "credentials": [

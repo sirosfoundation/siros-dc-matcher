@@ -42,6 +42,17 @@ use std::collections::{BTreeMap, BTreeSet};
 /// refuse every named authority.
 pub const VERSION: u32 = 3;
 
+/// Largest registration blob the matcher reads before allocating a value tree.
+pub const MAX_BLOB_BYTES: usize = 8 * 1024 * 1024;
+/// Most registered credentials in one blob.
+pub const MAX_REGISTERED_CREDENTIALS: usize = 1024;
+/// Most claims on one registered credential.
+pub const MAX_REGISTERED_CLAIMS: usize = 512;
+/// Most components in a registered claim path.
+pub const MAX_CLAIM_PATH_COMPONENTS: usize = 16;
+/// Largest text component in a registered claim path.
+pub const MAX_CLAIM_PATH_COMPONENT_BYTES: usize = 256;
+
 /// The `zkp_req` capability family: one entry per proof system the wallet
 /// can prove with.
 pub const ZKP_REQ_CAPABILITY: &str = "zkp_req";
@@ -375,6 +386,9 @@ pub enum DecodeError {
     /// Two credentials have the same opaque id, making rendering ambiguous.
     #[error("credential id {0:?} is registered more than once")]
     DuplicateCredentialId(String),
+    /// The blob exceeds a registration resource budget.
+    #[error("credential blob exceeds its {0} budget")]
+    ResourceLimit(&'static str),
 }
 
 impl CredentialDatabase {
@@ -409,6 +423,9 @@ impl CredentialDatabase {
     /// Both are ordinary conditions in the picker, not exceptional ones: the
     /// matcher reports no entries and the user sees no wallet.
     pub fn from_cbor(bytes: &[u8]) -> Result<Self, DecodeError> {
+        if bytes.len() > MAX_BLOB_BYTES {
+            return Err(DecodeError::ResourceLimit("size"));
+        }
         let mut reader = std::io::Cursor::new(bytes);
         let db: Self = ciborium::from_reader(&mut reader).map_err(|_| DecodeError::Malformed)?;
         if reader.position() != bytes.len() as u64 {
@@ -417,10 +434,25 @@ impl CredentialDatabase {
         if db.version > VERSION {
             return Err(DecodeError::UnsupportedVersion(db.version));
         }
+        if db.credentials.len() > MAX_REGISTERED_CREDENTIALS {
+            return Err(DecodeError::ResourceLimit("credential count"));
+        }
         let mut ids = BTreeSet::new();
         for credential in &db.credentials {
             if !ids.insert(credential.id.as_str()) {
                 return Err(DecodeError::DuplicateCredentialId(credential.id.clone()));
+            }
+            if credential.claims.len() > MAX_REGISTERED_CLAIMS {
+                return Err(DecodeError::ResourceLimit("claim count"));
+            }
+            if credential.claims.iter().any(|claim| {
+                claim.path.len() > MAX_CLAIM_PATH_COMPONENTS
+                    || claim
+                        .path
+                        .iter()
+                        .any(|component| component.len() > MAX_CLAIM_PATH_COMPONENT_BYTES)
+            }) {
+                return Err(DecodeError::ResourceLimit("claim path"));
             }
             if let Some(claim) = credential.claims.iter().find(|claim| {
                 is_nym_auth_prohibited(

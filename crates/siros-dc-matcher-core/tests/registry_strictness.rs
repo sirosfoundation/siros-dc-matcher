@@ -57,6 +57,23 @@ fn duplicate_decoded_capability_keys_are_refused() {
 }
 
 #[test]
+fn registration_resource_limits_are_checked_before_use() {
+    let oversized = vec![0; 8 * 1024 * 1024 + 1];
+    assert_eq!(
+        CredentialDatabase::from_cbor(&oversized),
+        Err(DecodeError::ResourceLimit("size"))
+    );
+
+    let mut db = wallet(Vec::new());
+    db.credentials[0].claims[0].path = vec!["x".repeat(257)];
+    let encoded = db.to_cbor().expect("test input encodes");
+    assert_eq!(
+        CredentialDatabase::from_cbor(&encoded),
+        Err(DecodeError::ResourceLimit("claim path"))
+    );
+}
+
+#[test]
 fn duplicate_decoded_capability_parameter_keys_are_refused() {
     let capability = Cbor::Map(vec![
         (Cbor::Text("system".into()), Cbor::Text("example".into())),

@@ -6,6 +6,7 @@
 //! two disagree about what matched — the drift this engine exists to end.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 use siros_codec::date::Date;
@@ -24,6 +25,7 @@ use siros_zkp_catalogues::system::NymAuthSystem;
 use siros_zkp_catalogues::verifier_id::VerifierIdForm;
 
 use crate::algorithm;
+use crate::budget::{self, BudgetError};
 use crate::projection::Registered;
 
 /// The protocols the engine reads, in code (R-G8: the retired match
@@ -87,9 +89,9 @@ pub struct Decision {
     pub protocol: String,
     /// Whether that label says the request arrived signed.
     pub signed: bool,
-    /// Per-query candidates, complete and uncapped: the callers that only
-    /// need "which credentials qualify for this query" read these rather
-    /// than unioning the offers, which are capped.
+    /// Per-query candidates, complete within the resource budget: callers
+    /// that need "which credentials qualify for this query" read these rather
+    /// than unioning the offers. Over-budget requests return no partial view.
     pub queries: Vec<QueryView>,
     /// The offers, one way to satisfy the request each.
     pub offers: Vec<OfferView>,
@@ -134,7 +136,7 @@ pub struct CandidateView {
     /// The scalar `meta` values of the query, for the wallet at
     /// presentation time (`ppid_context` above all) — carried, not matched,
     /// exactly as before the switch.
-    pub meta: BTreeMap<String, String>,
+    pub meta: Arc<BTreeMap<String, String>>,
     /// The capability that served the query, for a `zkp_req` match; `None`
     /// for every other format.
     pub capability: Option<Value>,
@@ -209,6 +211,9 @@ pub struct OfferMember {
 /// the verifier's protocol negotiation work.
 #[must_use]
 pub fn decide_dc_api(db: &CredentialDatabase, request: &[u8]) -> Read {
+    if request.len() > budget::REQUEST_MAX_BYTES {
+        return Read::Unreadable("request_size_budget_exceeded".to_owned());
+    }
     let Some(found) =
         UnverifiedRequest::first_registered(request, &|label| REGISTERED.contains(&label))
     else {
@@ -220,6 +225,7 @@ pub fn decide_dc_api(db: &CredentialDatabase, request: &[u8]) -> Read {
     let policy = policy::admitted(&found, VerifierIdForm::X509SanDns).map(|_| ());
     Read::Decided(run(
         db,
+        found.query(),
         protocol,
         signed,
         asked,
@@ -242,6 +248,7 @@ pub fn decide_dcql(db: &CredentialDatabase, dcql: &DcqlQuery) -> Decision {
     let asked = Asked::of(&bare);
     run(
         db,
+        dcql,
         String::new(),
         false,
         asked,
@@ -323,15 +330,35 @@ fn unreadable(request: &[u8]) -> Read {
     Read::Unreadable(reasons.join(" | "))
 }
 
+/// A bounded refusal with no candidate or offer allocation.
+fn budget_exceeded(protocol: String, signed: bool, error: BudgetError) -> Decision {
+    Decision {
+        protocol,
+        signed,
+        queries: Vec::new(),
+        offers: Vec::new(),
+        dropped: 0,
+        dropped_is_exact: true,
+        declined: Some(Declined {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+        }),
+    }
+}
+
 /// The matching, offers and views of one request.
 fn run(
     db: &CredentialDatabase,
+    query: &DcqlQuery,
     protocol: String,
     signed: bool,
     asked: Asked<'_>,
     policy: Result<(), RequestRefusal>,
     client_metadata: Option<&Value>,
 ) -> Decision {
+    if let Err(error) = budget::check_query(query) {
+        return budget_exceeded(protocol, signed, error);
+    }
     let credentials: Vec<Registered> = db
         .credentials
         .iter()
@@ -379,6 +406,17 @@ fn run(
                 .collect()
         })
         .collect();
+    let mut candidate_count = 0usize;
+    for verdicts in &verdicts {
+        let eligible = verdicts.iter().filter(|verdict| verdict.is_ok()).count();
+        if eligible > budget::MAX_CANDIDATES_PER_QUERY {
+            return budget_exceeded(protocol, signed, BudgetError::Candidates);
+        }
+        candidate_count = candidate_count.saturating_add(eligible);
+        if candidate_count > budget::MAX_CANDIDATES_PER_REQUEST {
+            return budget_exceeded(protocol, signed, BudgetError::Candidates);
+        }
+    }
     let eligible = |query: usize, candidate: usize| {
         verdicts
             .get(query)
@@ -386,9 +424,8 @@ fn run(
             .is_some_and(Result::is_ok)
     };
 
-    // Per-query views, complete and uncapped: every eligible candidate,
-    // with what it answers. `positions` maps a candidate of the matching to
-    // its place in the view.
+    // Per-query views, complete within the checked candidate budget.
+    // `positions` maps a candidate of the matching to its place in the view.
     let mut positions: Vec<Vec<Option<usize>>> = Vec::with_capacity(verdicts.len());
     let queries: Vec<QueryView> = answered
         .indexed()
@@ -577,7 +614,7 @@ fn declined(
 fn candidate_view(
     candidate: &siros_presentation::Candidate<Registered<'_>>,
     answers: &siros_presentation::Answers<'_, Registered<'_>, NoChoice>,
-    meta: &BTreeMap<String, String>,
+    meta: &Arc<BTreeMap<String, String>>,
 ) -> CandidateView {
     match candidate.answer() {
         Answer::Claims(claims) => {
@@ -747,7 +784,7 @@ fn backend_id(system: NymAuthSystem) -> &'static str {
 /// time. Objects and arrays stay out: the wallet reads single values
 /// (`doctype_value`, `ppid_context`), and a multi-valued one is the
 /// request's list to hold, not the credential's.
-fn scalar_meta(query: &CredentialQuery) -> BTreeMap<String, String> {
+fn scalar_meta(query: &CredentialQuery) -> Arc<BTreeMap<String, String>> {
     let mut meta = BTreeMap::new();
     for (key, value) in query.meta() {
         let scalar = match value {
@@ -760,7 +797,7 @@ fn scalar_meta(query: &CredentialQuery) -> BTreeMap<String, String> {
             meta.insert(key.clone(), scalar);
         }
     }
-    meta
+    Arc::new(meta)
 }
 
 /// The issuer and device curves of a registered mdoc, as the circuit

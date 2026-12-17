@@ -21,6 +21,7 @@ wasmtime-wasi = "30.0.2"
 siros-dc-matcher-core = { path = "../siros-dc-matcher-core", features = ["test-fixtures"] }
 serde_json.workspace = true
 base64 = "0.22"
+ciborium.workspace = true
 
 [lints]
 workspace = true

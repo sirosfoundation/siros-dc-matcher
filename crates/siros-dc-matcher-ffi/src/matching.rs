@@ -139,7 +139,8 @@ pub struct FfiQueryMatch {
 /// The outcome of matching.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiMatchOutcome {
-    /// Per-query candidates, complete and uncapped.
+    /// Per-query candidates, complete within the request resource budget.
+    /// An over-budget request is unsatisfiable and returns no partial view.
     pub matches: Vec<FfiQueryMatch>,
     /// Whether the wallet can satisfy the request at all.
     ///
@@ -208,6 +209,9 @@ pub fn match_dc_api_request(
 #[uniffi::export]
 pub fn match_dcql(blob: Vec<u8>, dcql_json: String) -> Result<FfiMatchOutcome, MatchError> {
     let db = decode(&blob)?;
+    if dcql_json.len() > engine::budget::REQUEST_MAX_BYTES {
+        return Err(request_err("request_size_budget_exceeded".to_owned()));
+    }
     let parsed: serde_json::Value =
         serde_json::from_str(&dcql_json).map_err(|e| request_err(e.to_string()))?;
     let query = DcqlQuery::parse(&parsed).map_err(|e| request_err(e.to_string()))?;
