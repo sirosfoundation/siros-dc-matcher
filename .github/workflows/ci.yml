@@ -29,7 +29,10 @@ env:
   # 320 KiB (2026-12-09, siros-dc-matcher#63): the wallet-core bump to
   # 031daee (+2.9 KB: ES384 intake, catalog curves) and the verifier's
   # algorithm lists with the algorithm table (+13.6 KB), 325,161 bytes.
-  WASM_SIZE_BUDGET: 327680
+  # 352 KiB (2026-12-17, the registration-projection security audit): typed
+  # claim values, disclosure policy, TR5 facts and fail-closed resource budgets
+  # add 21,967 bytes over v0.13.1, 348,425 bytes.
+  WASM_SIZE_BUDGET: 360448
 
 jobs:
   test:

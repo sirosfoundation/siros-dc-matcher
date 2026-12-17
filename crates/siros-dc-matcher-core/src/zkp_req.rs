@@ -50,6 +50,10 @@ pub const SOURCE_BBS_CD: &str = "bbs_cd";
 pub const PSEUDONYM_VER: u64 = 1;
 /// Minimum span of an `age_check` range, in days (inclusive count).
 pub const MIN_AGE_SPAN_DAYS: i64 = 365;
+/// Largest query or client-metadata JSON input accepted by the planner.
+pub const PLANNER_MAX_INPUT_BYTES: usize = 256 * 1024;
+/// Most function calls accepted in one `_req` array.
+pub const PLANNER_MAX_FUNCTIONS: usize = 64;
 
 /// What a planned function call's parameters look like, by type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,9 +234,15 @@ pub enum InvalidRequest {
     /// The credential query is not JSON, or not a JSON object.
     #[error("credential query is not a JSON object")]
     QueryNotParseable,
+    /// Query or client-metadata JSON exceeds the parser's input budget.
+    #[error("zkp_req planner input is too large")]
+    InputTooLarge,
     /// `_req` is missing, not an array, or empty.
     #[error("`_req` is missing or empty")]
     ReqMissingOrEmpty,
+    /// `_req` exceeds the aggregate function-count budget.
+    #[error("`_req` has too many functions")]
+    TooManyFunctions,
     /// A `_req` item has no function identifier (`fn_id`).
     #[error("_req item {index} has no `fn_id`")]
     ItemMissingFunctionId {
@@ -293,7 +303,9 @@ impl InvalidRequest {
     pub fn code(&self) -> &'static str {
         match self {
             Self::QueryNotParseable => "query_not_parseable",
+            Self::InputTooLarge => "input_too_large",
             Self::ReqMissingOrEmpty => "req_missing_or_empty",
+            Self::TooManyFunctions => "too_many_functions",
             Self::ItemMissingFunctionId { .. } => "item_missing_function_id",
             Self::ItemMissingHandle { .. } => "item_missing_handle",
             Self::ParamWrongType { .. } => "param_wrong_type",
@@ -321,6 +333,11 @@ pub fn plan(
     credential_query_json: &str,
     client_metadata_json: Option<&str>,
 ) -> Result<Plan, InvalidRequest> {
+    if credential_query_json.len() > PLANNER_MAX_INPUT_BYTES
+        || client_metadata_json.is_some_and(|text| text.len() > PLANNER_MAX_INPUT_BYTES)
+    {
+        return Err(InvalidRequest::InputTooLarge);
+    }
     let raw: Value = serde_json::from_str(credential_query_json)
         .map_err(|_| InvalidRequest::QueryNotParseable)?;
     let query = raw.as_object().ok_or(InvalidRequest::QueryNotParseable)?;
@@ -399,6 +416,9 @@ fn read_items(req: &Value) -> Result<Vec<PlannedFunction>, InvalidRequest> {
         Some(items) if !items.is_empty() => items,
         _ => return Err(InvalidRequest::ReqMissingOrEmpty),
     };
+    if items.len() > PLANNER_MAX_FUNCTIONS {
+        return Err(InvalidRequest::TooManyFunctions);
+    }
 
     let mut seen: FxHashSet<&str> = FxHashSet::default();
     let mut functions = Vec::with_capacity(items.len());

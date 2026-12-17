@@ -431,6 +431,38 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
+    typealias FfiType = Double
+    typealias SwiftType = Double
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Double {
+        return try lift(readDouble(&buf))
+    }
+
+    public static func write(_ value: Double, into buf: inout [UInt8]) {
+        writeDouble(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -581,12 +613,13 @@ public protocol SirosBlobBuilderProtocol : AnyObject {
      * # Errors
      *
      * In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-     * `BlobException`. Either way there are two variants.
+     * `BlobException`.
      *
-     * `UnknownIcon` when a credential names an icon that was never added — a
-     * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `UnknownCredential` when algorithms were set for a
-     * credential that was never added. `Encoding` if serialisation fails.
+     * `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+     * metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+     * attribute, `DuplicateCredentialId` ambiguous rendering identity,
+     * `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+     * failure.
      */
     func build() throws  -> Data
     
@@ -603,6 +636,12 @@ public protocol SirosBlobBuilderProtocol : AnyObject {
      * stores them.
      */
     func setDebug(debug: Bool) 
+    
+    /**
+     * Record the issuer-admission facts established for credential `id`.
+     * Without them, every query naming `trusted_authorities` fails closed.
+     */
+    func setIssuerFacts(id: String, facts: FfiIssuerFacts) 
     
 }
 
@@ -752,12 +791,13 @@ open func addZkpReqSystem(capability: FfiCapability) {try! rustCall() {
      * # Errors
      *
      * In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-     * `BlobException`. Either way there are two variants.
+     * `BlobException`.
      *
-     * `UnknownIcon` when a credential names an icon that was never added — a
-     * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `UnknownCredential` when algorithms were set for a
-     * credential that was never added. `Encoding` if serialisation fails.
+     * `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+     * metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+     * attribute, `DuplicateCredentialId` ambiguous rendering identity,
+     * `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+     * failure.
      */
 open func build()throws  -> Data {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeBlobError.lift) {
@@ -787,6 +827,18 @@ open func setAlgorithms(id: String, algorithms: FfiAlgorithms) {try! rustCall() 
 open func setDebug(debug: Bool) {try! rustCall() {
     uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_debug(self.uniffiClonePointer(),
         FfiConverterBool.lower(debug),$0
+    )
+}
+}
+    
+    /**
+     * Record the issuer-admission facts established for credential `id`.
+     * Without them, every query naming `trusted_authorities` fails closed.
+     */
+open func setIssuerFacts(id: String, facts: FfiIssuerFacts) {try! rustCall() {
+    uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_issuer_facts(self.uniffiClonePointer(),
+        FfiConverterString.lower(id),
+        FfiConverterTypeFfiIssuerFacts.lower(facts),$0
     )
 }
 }
@@ -862,10 +914,9 @@ public func FfiConverterTypeSirosBlobBuilder_lower(_ value: SirosBlobBuilder) ->
  * credential only when they include these, and a `zkp_req` proof needs a
  * circuit for the issuer and device curves.
  *
- * A credential with no `set_algorithms` call reads as ES256 on P-256 for
- * both keys: a TEMPORARY transition default, removed once both SDKs call
- * it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
- * not defaulted, and refuses.
+ * Populate every value from the credential's actual IssuerAuth/JOSE and
+ * holder-key metadata. Missing values stay unknown: an algorithm list or ZK
+ * curve decision refuses them instead of assuming ES256/P-256.
  */
 public struct FfiAlgorithms {
     /**
@@ -1080,9 +1131,13 @@ public struct FfiClaim {
      */
     public var path: [String]
     /**
-     * The value, used for DCQL `values` filtering.
+     * The typed value, used for DCQL `values` filtering.
      */
-    public var value: String
+    public var value: FfiClaimValue
+    /**
+     * The claim's authenticated selective-disclosure policy.
+     */
+    public var disclosure: FfiDisclosure
     /**
      * Human-readable label.
      */
@@ -1103,8 +1158,11 @@ public struct FfiClaim {
          * silently mis-parses every one of them.
          */path: [String], 
         /**
-         * The value, used for DCQL `values` filtering.
-         */value: String, 
+         * The typed value, used for DCQL `values` filtering.
+         */value: FfiClaimValue, 
+        /**
+         * The claim's authenticated selective-disclosure policy.
+         */disclosure: FfiDisclosure, 
         /**
          * Human-readable label.
          */display: String, 
@@ -1113,6 +1171,7 @@ public struct FfiClaim {
          */displayValue: String?) {
         self.path = path
         self.value = value
+        self.disclosure = disclosure
         self.display = display
         self.displayValue = displayValue
     }
@@ -1128,6 +1187,9 @@ extension FfiClaim: Equatable, Hashable {
         if lhs.value != rhs.value {
             return false
         }
+        if lhs.disclosure != rhs.disclosure {
+            return false
+        }
         if lhs.display != rhs.display {
             return false
         }
@@ -1140,6 +1202,7 @@ extension FfiClaim: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(path)
         hasher.combine(value)
+        hasher.combine(disclosure)
         hasher.combine(display)
         hasher.combine(displayValue)
     }
@@ -1154,7 +1217,8 @@ public struct FfiConverterTypeFfiClaim: FfiConverterRustBuffer {
         return
             try FfiClaim(
                 path: FfiConverterSequenceString.read(from: &buf), 
-                value: FfiConverterString.read(from: &buf), 
+                value: FfiConverterTypeFfiClaimValue.read(from: &buf), 
+                disclosure: FfiConverterTypeFfiDisclosure.read(from: &buf), 
                 display: FfiConverterString.read(from: &buf), 
                 displayValue: FfiConverterOptionString.read(from: &buf)
         )
@@ -1162,7 +1226,8 @@ public struct FfiConverterTypeFfiClaim: FfiConverterRustBuffer {
 
     public static func write(_ value: FfiClaim, into buf: inout [UInt8]) {
         FfiConverterSequenceString.write(value.path, into: &buf)
-        FfiConverterString.write(value.value, into: &buf)
+        FfiConverterTypeFfiClaimValue.write(value.value, into: &buf)
+        FfiConverterTypeFfiDisclosure.write(value.disclosure, into: &buf)
         FfiConverterString.write(value.display, into: &buf)
         FfiConverterOptionString.write(value.displayValue, into: &buf)
     }
@@ -1503,11 +1568,93 @@ public func FfiConverterTypeFfiCredential_lower(_ value: FfiCredential) -> RustB
 
 
 /**
+ * TR5 facts established while verifying and registering a credential.
+ */
+public struct FfiIssuerFacts {
+    /**
+     * AuthorityKeyIdentifier keyIdentifier bytes from the issuer chain.
+     */
+    public var keyIdentifiers: [Data]
+    /**
+     * Trust-store entries which admitted the issuer.
+     */
+    public var stores: [FfiStoreAdmission]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * AuthorityKeyIdentifier keyIdentifier bytes from the issuer chain.
+         */keyIdentifiers: [Data], 
+        /**
+         * Trust-store entries which admitted the issuer.
+         */stores: [FfiStoreAdmission]) {
+        self.keyIdentifiers = keyIdentifiers
+        self.stores = stores
+    }
+}
+
+
+
+extension FfiIssuerFacts: Equatable, Hashable {
+    public static func ==(lhs: FfiIssuerFacts, rhs: FfiIssuerFacts) -> Bool {
+        if lhs.keyIdentifiers != rhs.keyIdentifiers {
+            return false
+        }
+        if lhs.stores != rhs.stores {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(keyIdentifiers)
+        hasher.combine(stores)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiIssuerFacts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiIssuerFacts {
+        return
+            try FfiIssuerFacts(
+                keyIdentifiers: FfiConverterSequenceData.read(from: &buf), 
+                stores: FfiConverterSequenceTypeFfiStoreAdmission.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiIssuerFacts, into buf: inout [UInt8]) {
+        FfiConverterSequenceData.write(value.keyIdentifiers, into: &buf)
+        FfiConverterSequenceTypeFfiStoreAdmission.write(value.stores, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiIssuerFacts_lift(_ buf: RustBuffer) throws -> FfiIssuerFacts {
+    return try FfiConverterTypeFfiIssuerFacts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiIssuerFacts_lower(_ value: FfiIssuerFacts) -> RustBuffer {
+    return FfiConverterTypeFfiIssuerFacts.lower(value)
+}
+
+
+/**
  * The outcome of matching.
  */
 public struct FfiMatchOutcome {
     /**
-     * Per-query candidates, complete and uncapped.
+     * Per-query candidates, complete within the request resource budget.
+     * An over-budget request is unsatisfiable and returns no partial view.
      */
     public var matches: [FfiQueryMatch]
     /**
@@ -1543,7 +1690,8 @@ public struct FfiMatchOutcome {
     // declare one manually.
     public init(
         /**
-         * Per-query candidates, complete and uncapped.
+         * Per-query candidates, complete within the request resource budget.
+         * An over-budget request is unsatisfiable and returns no partial view.
          */matches: [FfiQueryMatch], 
         /**
          * Whether the wallet can satisfy the request at all.
@@ -1913,6 +2061,87 @@ public func FfiConverterTypeFfiQueryMatch_lower(_ value: FfiQueryMatch) -> RustB
 
 
 /**
+ * One trust-store entry which admitted an issuer at registration.
+ */
+public struct FfiStoreAdmission {
+    /**
+     * `etsi_tl` or `openid_federation`.
+     */
+    public var kind: String
+    /**
+     * The exact authority value admitted by the wallet.
+     */
+    public var value: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `etsi_tl` or `openid_federation`.
+         */kind: String, 
+        /**
+         * The exact authority value admitted by the wallet.
+         */value: String) {
+        self.kind = kind
+        self.value = value
+    }
+}
+
+
+
+extension FfiStoreAdmission: Equatable, Hashable {
+    public static func ==(lhs: FfiStoreAdmission, rhs: FfiStoreAdmission) -> Bool {
+        if lhs.kind != rhs.kind {
+            return false
+        }
+        if lhs.value != rhs.value {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(kind)
+        hasher.combine(value)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiStoreAdmission: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiStoreAdmission {
+        return
+            try FfiStoreAdmission(
+                kind: FfiConverterString.read(from: &buf), 
+                value: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiStoreAdmission, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.kind, into: &buf)
+        FfiConverterString.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiStoreAdmission_lift(_ buf: RustBuffer) throws -> FfiStoreAdmission {
+    return try FfiConverterTypeFfiStoreAdmission.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiStoreAdmission_lower(_ value: FfiStoreAdmission) -> RustBuffer {
+    return FfiConverterTypeFfiStoreAdmission.lower(value)
+}
+
+
+/**
  * Why a blob could not be built.
  */
 public enum BlobError {
@@ -1946,6 +2175,30 @@ public enum BlobError {
          * The id the algorithms named.
          */credentialId: String
     )
+    /**
+     * A nym_auth claim prohibited by the credential rulebook was supplied.
+     */
+    case ProhibitedClaim(
+        /**
+         * The credential holding the prohibited claim.
+         */credentialId: String, 
+        /**
+         * The prohibited claim path.
+         */path: [String]
+    )
+    /**
+     * A floating-point claim value cannot be represented by JSON.
+     */
+    case InvalidClaimValue(
+        /**
+         * The credential holding the invalid value.
+         */credentialId: String
+    )
+    /**
+     * Two credentials use the same opaque id.
+     */
+    case DuplicateCredentialId(String
+    )
 }
 
 
@@ -1971,6 +2224,16 @@ public struct FfiConverterTypeBlobError: FfiConverterRustBuffer {
             )
         case 3: return .UnknownCredential(
             credentialId: try FfiConverterString.read(from: &buf)
+            )
+        case 4: return .ProhibitedClaim(
+            credentialId: try FfiConverterString.read(from: &buf), 
+            path: try FfiConverterSequenceString.read(from: &buf)
+            )
+        case 5: return .InvalidClaimValue(
+            credentialId: try FfiConverterString.read(from: &buf)
+            )
+        case 6: return .DuplicateCredentialId(
+            try FfiConverterString.read(from: &buf)
             )
 
          default: throw UniffiInternalError.unexpectedEnumCase
@@ -1999,6 +2262,22 @@ public struct FfiConverterTypeBlobError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(3))
             FfiConverterString.write(credentialId, into: &buf)
             
+        
+        case let .ProhibitedClaim(credentialId,path):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(credentialId, into: &buf)
+            FfiConverterSequenceString.write(path, into: &buf)
+            
+        
+        case let .InvalidClaimValue(credentialId):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(credentialId, into: &buf)
+            
+        
+        case let .DuplicateCredentialId(v1):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(v1, into: &buf)
+            
         }
     }
 }
@@ -2011,6 +2290,207 @@ extension BlobError: Foundation.LocalizedError {
         String(reflecting: self)
     }
 }
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * A typed claim value. Display formatting never determines its JSON type.
+ */
+
+public enum FfiClaimValue {
+    
+    /**
+     * A JSON string, including numeric-looking and boolean-looking text.
+     */
+    case string(String
+    )
+    /**
+     * A JSON boolean.
+     */
+    case boolean(Bool
+    )
+    /**
+     * A signed JSON integer.
+     */
+    case integer(Int64
+    )
+    /**
+     * An unsigned JSON integer.
+     */
+    case unsigned(UInt64
+    )
+    /**
+     * A finite JSON number with a fraction or exponent.
+     */
+    case number(Double
+    )
+    /**
+     * JSON null.
+     */
+    case null
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiClaimValue: FfiConverterRustBuffer {
+    typealias SwiftType = FfiClaimValue
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiClaimValue {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .string(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .boolean(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .integer(try FfiConverterInt64.read(from: &buf)
+        )
+        
+        case 4: return .unsigned(try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 5: return .number(try FfiConverterDouble.read(from: &buf)
+        )
+        
+        case 6: return .null
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiClaimValue, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .string(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .boolean(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .integer(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterInt64.write(v1, into: &buf)
+            
+        
+        case let .unsigned(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterUInt64.write(v1, into: &buf)
+            
+        
+        case let .number(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterDouble.write(v1, into: &buf)
+            
+        
+        case .null:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiClaimValue_lift(_ buf: RustBuffer) throws -> FfiClaimValue {
+    return try FfiConverterTypeFfiClaimValue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiClaimValue_lower(_ value: FfiClaimValue) -> RustBuffer {
+    return FfiConverterTypeFfiClaimValue.lower(value)
+}
+
+
+
+extension FfiClaimValue: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Authenticated metadata's selective-disclosure policy for one claim.
+ */
+
+public enum FfiDisclosure {
+    
+    /**
+     * The claim may be matched and disclosed.
+     */
+    case allowed
+    /**
+     * VCTM `sd: never`: omit this claim from the OS registration entirely.
+     */
+    case never
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDisclosure: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDisclosure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDisclosure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .allowed
+        
+        case 2: return .never
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiDisclosure, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .allowed:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .never:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDisclosure_lift(_ buf: RustBuffer) throws -> FfiDisclosure {
+    return try FfiConverterTypeFfiDisclosure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDisclosure_lower(_ value: FfiDisclosure) -> RustBuffer {
+    return FfiConverterTypeFfiDisclosure.lower(value)
+}
+
+
+
+extension FfiDisclosure: Equatable, Hashable {}
+
+
 
 
 /**
@@ -2270,6 +2750,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
+    typealias SwiftType = [Data]
+
+    public static func write(_ value: [Data], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterData.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Data] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Data]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterData.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiCapability: FfiConverterRustBuffer {
     typealias SwiftType = [FfiCapability]
 
@@ -2387,6 +2892,31 @@ fileprivate struct FfiConverterSequenceTypeFfiQueryMatch: FfiConverterRustBuffer
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiQueryMatch.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiStoreAdmission: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiStoreAdmission]
+
+    public static func write(_ value: [FfiStoreAdmission], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiStoreAdmission.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiStoreAdmission] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiStoreAdmission]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiStoreAdmission.read(from: &buf))
         }
         return seq
     }
@@ -2555,13 +3085,16 @@ private var initializationResult: InitializationResult = {
     if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 62909) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 4173) {
+    if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 38171) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_algorithms() != 28687) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_debug() != 60199) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_issuer_facts() != 56010) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_siros_dc_matcher_ffi_checksum_constructor_sirosblobbuilder_new() != 39445) {

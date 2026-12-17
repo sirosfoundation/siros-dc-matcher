@@ -36,12 +36,12 @@
     )
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use siros_dc_matcher_core::db::{
-    Capability, Claim, Credential, CredentialDatabase, IconRef, MatchProfile, ZKP_REQ_CAPABILITY,
-    ZK_CAPABILITY,
+    is_nym_auth_prohibited, Capability, Claim, Credential, CredentialDatabase, IconRef,
+    IssuerFacts, MatchProfile, StoreAdmission, ZKP_REQ_CAPABILITY, ZK_CAPABILITY,
 };
 
 pub mod matching;
@@ -71,6 +71,49 @@ pub enum BlobError {
         /// The id the algorithms named.
         credential_id: String,
     },
+    /// A nym_auth claim prohibited by the credential rulebook was supplied.
+    #[error("credential {credential_id} registers prohibited nym_auth attribute {path:?}")]
+    ProhibitedClaim {
+        /// The credential holding the prohibited claim.
+        credential_id: String,
+        /// The prohibited claim path.
+        path: Vec<String>,
+    },
+    /// A floating-point claim value cannot be represented by JSON.
+    #[error("credential {credential_id} has a non-finite numeric claim value")]
+    InvalidClaimValue {
+        /// The credential holding the invalid value.
+        credential_id: String,
+    },
+    /// Two credentials use the same opaque id.
+    #[error("credential id {0:?} is registered more than once")]
+    DuplicateCredentialId(String),
+}
+
+/// A typed claim value. Display formatting never determines its JSON type.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiClaimValue {
+    /// A JSON string, including numeric-looking and boolean-looking text.
+    String(String),
+    /// A JSON boolean.
+    Boolean(bool),
+    /// A signed JSON integer.
+    Integer(i64),
+    /// An unsigned JSON integer.
+    Unsigned(u64),
+    /// A finite JSON number with a fraction or exponent.
+    Number(f64),
+    /// JSON null.
+    Null,
+}
+
+/// Authenticated metadata's selective-disclosure policy for one claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiDisclosure {
+    /// The claim may be matched and disclosed.
+    Allowed,
+    /// VCTM `sd: never`: omit this claim from the OS registration entirely.
+    Never,
 }
 
 /// One claim, as the wallet knows it.
@@ -82,8 +125,10 @@ pub struct FfiClaim {
     /// themselves (`org.iso.18013.5.1`), so flattening and re-splitting
     /// silently mis-parses every one of them.
     pub path: Vec<String>,
-    /// The value, used for DCQL `values` filtering.
-    pub value: String,
+    /// The typed value, used for DCQL `values` filtering.
+    pub value: FfiClaimValue,
+    /// The claim's authenticated selective-disclosure policy.
+    pub disclosure: FfiDisclosure,
     /// Human-readable label.
     pub display: String,
     /// Human-readable value, when it differs from the `value` field.
@@ -142,10 +187,9 @@ pub struct FfiCredential {
 /// credential only when they include these, and a `zkp_req` proof needs a
 /// circuit for the issuer and device curves.
 ///
-/// A credential with no `set_algorithms` call reads as ES256 on P-256 for
-/// both keys: a TEMPORARY transition default, removed once both SDKs call
-/// it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
-/// not defaulted, and refuses.
+/// Populate every value from the credential's actual IssuerAuth/JOSE and
+/// holder-key metadata. Missing values stay unknown: an algorithm list or ZK
+/// curve decision refuses them instead of assuming ES256/P-256.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct FfiAlgorithms {
     /// The `alg` of the issuer's signature.
@@ -156,6 +200,24 @@ pub struct FfiAlgorithms {
     pub holder_algs: Vec<String>,
     /// The curve of the holder key.
     pub holder_crv: Option<String>,
+}
+
+/// One trust-store entry which admitted an issuer at registration.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiStoreAdmission {
+    /// `etsi_tl` or `openid_federation`.
+    pub kind: String,
+    /// The exact authority value admitted by the wallet.
+    pub value: String,
+}
+
+/// TR5 facts established while verifying and registering a credential.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct FfiIssuerFacts {
+    /// AuthorityKeyIdentifier keyIdentifier bytes from the issuer chain.
+    pub key_identifiers: Vec<Vec<u8>>,
+    /// Trust-store entries which admitted the issuer.
+    pub stores: Vec<FfiStoreAdmission>,
 }
 
 /// Something this wallet can produce beyond what it stores, such as a ZK proof
@@ -190,6 +252,7 @@ pub struct SirosBlobBuilder {
 struct BuilderState {
     credentials: Vec<FfiCredential>,
     algorithms: BTreeMap<String, FfiAlgorithms>,
+    issuer_facts: BTreeMap<String, FfiIssuerFacts>,
     icons: Vec<(String, Vec<u8>)>,
     zk_systems: Vec<FfiCapability>,
     zkp_req_systems: Vec<FfiCapability>,
@@ -236,6 +299,12 @@ impl SirosBlobBuilder {
     /// [`FfiAlgorithms`]. A second call for the same id replaces the first.
     pub fn set_algorithms(&self, id: String, algorithms: FfiAlgorithms) {
         self.state().algorithms.insert(id, algorithms);
+    }
+
+    /// Record the issuer-admission facts established for credential `id`.
+    /// Without them, every query naming `trusted_authorities` fails closed.
+    pub fn set_issuer_facts(&self, id: String, facts: FfiIssuerFacts) {
+        self.state().issuer_facts.insert(id, facts);
     }
 
     /// Add an icon, referenced by a credential's icon id.
@@ -298,14 +367,25 @@ impl SirosBlobBuilder {
     /// # Errors
     ///
     /// In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-    /// `BlobException`. Either way there are two variants.
+    /// `BlobException`.
     ///
-    /// `UnknownIcon` when a credential names an icon that was never added — a
-    /// dangling reference would otherwise cost that credential its picture
-    /// with nothing said. `UnknownCredential` when algorithms were set for a
-    /// credential that was never added. `Encoding` if serialisation fails.
+    /// `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+    /// metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+    /// attribute, `DuplicateCredentialId` ambiguous rendering identity,
+    /// `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+    /// failure.
     pub fn build(&self) -> Result<Vec<u8>, BlobError> {
         let s = self.state();
+
+        let mut ids = BTreeSet::new();
+        if let Some(duplicate) = s
+            .credentials
+            .iter()
+            .map(|credential| credential.id.as_str())
+            .find(|id| !ids.insert(*id))
+        {
+            return Err(BlobError::DuplicateCredentialId(duplicate.to_owned()));
+        }
 
         let mut icons = Vec::new();
         let mut offsets: BTreeMap<&str, IconRef> = BTreeMap::new();
@@ -324,6 +404,7 @@ impl SirosBlobBuilder {
         if let Some(unknown) = s
             .algorithms
             .keys()
+            .chain(s.issuer_facts.keys())
             .find(|id| !s.credentials.iter().any(|c| &c.id == *id))
         {
             return Err(BlobError::UnknownCredential {
@@ -333,7 +414,66 @@ impl SirosBlobBuilder {
 
         let mut credentials = Vec::with_capacity(s.credentials.len());
         for c in &s.credentials {
+            if let Some(claim) = c.claims.iter().find(|claim| {
+                is_nym_auth_prohibited(c.doctype.as_deref(), c.vct.as_deref(), &claim.path)
+            }) {
+                return Err(BlobError::ProhibitedClaim {
+                    credential_id: c.id.clone(),
+                    path: claim.path.clone(),
+                });
+            }
+            let prohibited: Vec<&[String]> = c
+                .claims
+                .iter()
+                .filter(|claim| claim.disclosure == FfiDisclosure::Never)
+                .map(|claim| claim.path.as_slice())
+                .collect();
+            let mut claims = Vec::with_capacity(c.claims.len());
+            for claim in &c.claims {
+                // VCTM `sd: never` covers the value, its descendants and any
+                // object ancestor whose projection would contain the value.
+                if prohibited.iter().any(|blocked| {
+                    claim.path.starts_with(blocked) || blocked.starts_with(&claim.path)
+                }) {
+                    continue;
+                }
+                let value = match &claim.value {
+                    FfiClaimValue::String(value) => serde_json::Value::String(value.clone()),
+                    FfiClaimValue::Boolean(value) => serde_json::Value::Bool(*value),
+                    FfiClaimValue::Integer(value) => serde_json::Value::from(*value),
+                    FfiClaimValue::Unsigned(value) => serde_json::Value::from(*value),
+                    FfiClaimValue::Number(value) => serde_json::Number::from_f64(*value)
+                        .map(serde_json::Value::Number)
+                        .ok_or_else(|| BlobError::InvalidClaimValue {
+                            credential_id: c.id.clone(),
+                        })?,
+                    FfiClaimValue::Null => serde_json::Value::Null,
+                };
+                claims.push(Claim {
+                    path: claim.path.clone(),
+                    value,
+                    disclosable: true,
+                    display: claim.display.clone(),
+                    display_value: claim.display_value.clone(),
+                });
+            }
             let algorithms = s.algorithms.get(&c.id).cloned().unwrap_or_default();
+            let issuer_facts = s
+                .issuer_facts
+                .get(&c.id)
+                .cloned()
+                .map(|facts| IssuerFacts {
+                    key_identifiers: facts.key_identifiers.into_iter().map(Into::into).collect(),
+                    stores: facts
+                        .stores
+                        .into_iter()
+                        .map(|store| StoreAdmission {
+                            kind: store.kind,
+                            value: store.value,
+                        })
+                        .collect(),
+                })
+                .unwrap_or_default();
             let icon = match &c.icon_id {
                 Some(id) => {
                     Some(
@@ -357,20 +497,12 @@ impl SirosBlobBuilder {
                 title: c.title.clone(),
                 subtitle: c.subtitle.clone(),
                 icon,
-                claims: c
-                    .claims
-                    .iter()
-                    .map(|cl| Claim {
-                        path: cl.path.clone(),
-                        value: cl.value.clone(),
-                        display: cl.display.clone(),
-                        display_value: cl.display_value.clone(),
-                    })
-                    .collect(),
+                claims,
                 issuer_alg: algorithms.issuer_alg,
                 issuer_crv: algorithms.issuer_crv,
                 holder_algs: algorithms.holder_algs,
                 holder_crv: algorithms.holder_crv,
+                issuer_facts,
             });
         }
 
@@ -478,7 +610,8 @@ mod tests {
             instance_id: None,
             claims: vec![FfiClaim {
                 path: vec!["org.iso.18013.5.1".into(), "family_name".into()],
-                value: "Johansson".into(),
+                value: FfiClaimValue::String("Johansson".into()),
+                disclosure: FfiDisclosure::Allowed,
                 display: "Family name".into(),
                 display_value: None,
             }],

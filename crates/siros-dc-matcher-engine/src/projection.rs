@@ -1,12 +1,10 @@
 //! The registration projection: the registered blob's credentials as the
 //! wallet core's matching reads them (K1 → K2).
 
-use std::convert::Infallible;
-
 use rustc_hash::FxHasher;
 use serde_json::Value;
 use siros_credential::{EntryRef, Format, Instance};
-use siros_dc_matcher_core::db::Credential as Stored;
+use siros_dc_matcher_core::db::{claim_is_disclosable, Credential as Stored};
 use siros_dcql::{ClaimPath, PathError};
 use siros_presentation::{KeyHolding, MatchCredential};
 use siros_trust::{Admission, Issuer, KeyIdentifier, QueryAuthorities, StoreAuthority, Unadmitted};
@@ -16,7 +14,7 @@ use std::hash::Hasher;
 /// A credential of the registration, as the matching reads it (K2).
 ///
 /// The blob's credential is the projection: format, type, claims as flat
-/// paths with string values, the display strings the picker rows show. What
+/// paths with typed values and disclosure policy, plus display strings. What
 /// the wallet holds — the credential itself, its key, its issuer chain —
 /// never reaches the picker.
 #[derive(Clone)]
@@ -24,6 +22,7 @@ pub struct Registered<'a> {
     stored: &'a Stored,
     entry: EntryRef,
     format: Format,
+    registration: usize,
 }
 
 impl<'a> Registered<'a> {
@@ -32,6 +31,13 @@ impl<'a> Registered<'a> {
     /// all rather than matched by accident.
     #[must_use]
     pub fn of(stored: &'a Stored) -> Option<Self> {
+        Self::at(stored, 0)
+    }
+
+    /// The projection at `registration`, its exact position in the database.
+    /// Rendering uses this reference rather than resolving an opaque id.
+    #[must_use]
+    pub fn at(stored: &'a Stored, registration: usize) -> Option<Self> {
         let format = match stored.format.as_str() {
             "mso_mdoc" => Format::Mdoc,
             "dc+sd-jwt" | "vc+sd-jwt" => Format::SdJwtVc,
@@ -41,7 +47,14 @@ impl<'a> Registered<'a> {
             stored,
             entry: entry_of(stored),
             format,
+            registration,
         })
+    }
+
+    /// This credential's position in the registration database.
+    #[must_use]
+    pub fn registration(&self) -> usize {
+        self.registration
     }
 
     /// The wallet's registered identifier for this credential, opaque to
@@ -67,30 +80,49 @@ impl Instance for Registered<'_> {
 
 /// The registration's answer to a query's `trusted_authorities` (TR3).
 ///
-/// The wallet judged the issuer when it stored the credential, and the
-/// projection records the verdict rather than the facts: nothing about a
-/// credential the wallet did not register can reach the picker, so "the
-/// wallet registered it" is the admission the blob can honestly give.
-/// Issuer facts arrive with the blob's next version, and with them real
-/// admission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Registration;
+/// Version 1 and 2 blobs carry no issuer facts and therefore refuse every
+/// named authority. Version 3 compares the exact AKI bytes and store entries
+/// recorded by the wallet at registration (TR5). A query without
+/// `trusted_authorities` remains unconstrained.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Registration<'a> {
+    stored: &'a Stored,
+}
 
-impl Issuer for Registration {
-    type Refusal = Infallible;
+/// An issuer fact the registration did not record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the registration carries no matching issuer admission fact")]
+pub struct AdmissionFactsMissing;
 
-    fn names(&self, _key_identifier: &KeyIdentifier) -> Result<(), Infallible> {
-        Ok(())
+impl Issuer for Registration<'_> {
+    type Refusal = AdmissionFactsMissing;
+
+    fn names(&self, key_identifier: &KeyIdentifier) -> Result<(), Self::Refusal> {
+        self.stored
+            .issuer_facts
+            .key_identifiers
+            .iter()
+            .any(|known| known.as_slice() == key_identifier.as_bytes())
+            .then_some(())
+            .ok_or(AdmissionFactsMissing)
     }
 
-    fn admitted_by(&self, _authority: &StoreAuthority) -> Result<(), Infallible> {
-        Ok(())
+    fn admitted_by(&self, authority: &StoreAuthority) -> Result<(), Self::Refusal> {
+        self.stored
+            .issuer_facts
+            .stores
+            .iter()
+            .any(|known| {
+                known.kind == authority.kind().as_str() && known.value == authority.value().as_str()
+            })
+            .then_some(())
+            .ok_or(AdmissionFactsMissing)
     }
 }
 
 impl MatchCredential for Registered<'_> {
     type Admission = Admission;
-    type Unadmitted = Unadmitted<Infallible>;
+    type Unadmitted = Unadmitted<AdmissionFactsMissing>;
     /// The projection needs nothing beside the credential: it carries its
     /// admission, or the registration's verdict in its place.
     type Trust = ();
@@ -100,7 +132,12 @@ impl MatchCredential for Registered<'_> {
         authorities: &QueryAuthorities,
         _trust: &(),
     ) -> Result<Self::Admission, Self::Unadmitted> {
-        Admission::of(authorities, &Registration)
+        Admission::of(
+            authorities,
+            &Registration {
+                stored: self.stored,
+            },
+        )
     }
 
     fn format(&self) -> Format {
@@ -127,30 +164,25 @@ impl MatchCredential for Registered<'_> {
     }
 
     fn claim_values(&self, path: &ClaimPath) -> Result<Vec<Value>, PathError> {
-        // The projection stores claims as flat paths with string values
-        // (db::Claim), so only all-string paths resolve; a `null` or index
-        // component selects nothing, which excludes this credential alone —
-        // the answer the projection gave before the switch.
+        // The projection stores claims as flat paths (db::Claim), so only
+        // all-string paths resolve; a `null` or index component selects
+        // nothing, which excludes this credential alone.
         let wanted: Option<Vec<&str>> = path.components().iter().map(|c| c.as_key()).collect();
         let Some(wanted) = wanted else {
             return Err(PathError::Empty);
         };
         let found = self.stored.claims.iter().find(|claim| {
-            claim
-                .path
-                .iter()
-                .map(String::as_str)
-                .eq(wanted.iter().copied())
+            claim_is_disclosable(self.stored, claim)
+                && claim
+                    .path
+                    .iter()
+                    .map(String::as_str)
+                    .eq(wanted.iter().copied())
         });
-        // A path the projection does not hold selects nothing (§7.1.1): the
-        // credential does not answer a `values` query for it.
+        // A path the projection does not hold, or may not disclose, selects
+        // nothing (OpenID4VP 1.0 §6.4 and the VCTM `sd: never` policy).
         let found = found.ok_or(PathError::Empty)?;
-        // The stored value is a flat string; the projection re-parses it as
-        // JSON, so a stored `"true"` matches a query's `true` with its type
-        // (§6.3), exactly as before the switch.
-        let value =
-            serde_json::from_str(&found.value).unwrap_or(Value::String(found.value.clone()));
-        Ok(vec![value])
+        Ok(vec![found.value.clone()])
     }
 }
 

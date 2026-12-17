@@ -738,6 +738,8 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -776,6 +778,8 @@ internal interface UniffiLib : Library {
     fun uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_algorithms(`ptr`: Pointer,`id`: RustBuffer.ByValue,`algorithms`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_debug(`ptr`: Pointer,`debug`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_issuer_facts(`ptr`: Pointer,`id`: RustBuffer.ByValue,`facts`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_siros_dc_matcher_ffi_fn_func_match_dc_api_request(`blob`: RustBuffer.ByValue,`requestJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -915,6 +919,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_debug(
     ): Short
+    fun uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_issuer_facts(
+    ): Short
     fun uniffi_siros_dc_matcher_ffi_checksum_constructor_sirosblobbuilder_new(
     ): Short
     fun ffi_siros_dc_matcher_ffi_uniffi_contract_version(
@@ -955,13 +961,16 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_add_zkp_req_system() != 62909.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 4173.toShort()) {
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_build() != 38171.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_algorithms() != 28687.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_debug() != 60199.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_siros_dc_matcher_ffi_checksum_method_sirosblobbuilder_set_issuer_facts() != 56010.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_siros_dc_matcher_ffi_checksum_constructor_sirosblobbuilder_new() != 39445.toShort()) {
@@ -1057,6 +1066,52 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
     }
 }
 
@@ -1388,12 +1443,13 @@ public interface SirosBlobBuilderInterface {
      * # Errors
      *
      * In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-     * `BlobException`. Either way there are two variants.
+     * `BlobException`.
      *
-     * `UnknownIcon` when a credential names an icon that was never added — a
-     * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `UnknownCredential` when algorithms were set for a
-     * credential that was never added. `Encoding` if serialisation fails.
+     * `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+     * metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+     * attribute, `DuplicateCredentialId` ambiguous rendering identity,
+     * `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+     * failure.
      */
     fun `build`(): kotlin.ByteArray
     
@@ -1410,6 +1466,12 @@ public interface SirosBlobBuilderInterface {
      * stores them.
      */
     fun `setDebug`(`debug`: kotlin.Boolean)
+    
+    /**
+     * Record the issuer-admission facts established for credential `id`.
+     * Without them, every query naming `trusted_authorities` fails closed.
+     */
+    fun `setIssuerFacts`(`id`: kotlin.String, `facts`: FfiIssuerFacts)
     
     companion object
 }
@@ -1607,12 +1669,13 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
      * # Errors
      *
      * In Rust and Swift the error type is `BlobError`; Kotlin renames it to
-     * `BlobException`. Either way there are two variants.
+     * `BlobException`.
      *
-     * `UnknownIcon` when a credential names an icon that was never added — a
-     * dangling reference would otherwise cost that credential its picture
-     * with nothing said. `UnknownCredential` when algorithms were set for a
-     * credential that was never added. `Encoding` if serialisation fails.
+     * `UnknownIcon` reports a dangling icon reference, `UnknownCredential`
+     * metadata for an unregistered id, `ProhibitedClaim` a nym_auth protected
+     * attribute, `DuplicateCredentialId` ambiguous rendering identity,
+     * `InvalidClaimValue` a non-finite number, and `Encoding` serialisation
+     * failure.
      */
     @Throws(BlobException::class)override fun `build`(): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -1653,6 +1716,21 @@ open class SirosBlobBuilder: Disposable, AutoCloseable, SirosBlobBuilderInterfac
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_debug(
         it, FfiConverterBoolean.lower(`debug`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Record the issuer-admission facts established for credential `id`.
+     * Without them, every query naming `trusted_authorities` fails closed.
+     */override fun `setIssuerFacts`(`id`: kotlin.String, `facts`: FfiIssuerFacts)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_siros_dc_matcher_ffi_fn_method_sirosblobbuilder_set_issuer_facts(
+        it, FfiConverterString.lower(`id`),FfiConverterTypeFfiIssuerFacts.lower(`facts`),_status)
 }
     }
     
@@ -1712,10 +1790,9 @@ public object FfiConverterTypeSirosBlobBuilder: FfiConverter<SirosBlobBuilder, P
  * credential only when they include these, and a `zkp_req` proof needs a
  * circuit for the issuer and device curves.
  *
- * A credential with no `set_algorithms` call reads as ES256 on P-256 for
- * both keys: a TEMPORARY transition default, removed once both SDKs call
- * it (siros-sdk-kotlin#474, siros-sdk-swift#330). A partial registration is
- * not defaulted, and refuses.
+ * Populate every value from the credential's actual IssuerAuth/JOSE and
+ * holder-key metadata. Missing values stay unknown: an algorithm list or ZK
+ * curve decision refuses them instead of assuming ES256/P-256.
  */
 data class FfiAlgorithms (
     /**
@@ -1830,9 +1907,13 @@ data class FfiClaim (
      */
     var `path`: List<kotlin.String>, 
     /**
-     * The value, used for DCQL `values` filtering.
+     * The typed value, used for DCQL `values` filtering.
      */
-    var `value`: kotlin.String, 
+    var `value`: FfiClaimValue, 
+    /**
+     * The claim's authenticated selective-disclosure policy.
+     */
+    var `disclosure`: FfiDisclosure, 
     /**
      * Human-readable label.
      */
@@ -1853,7 +1934,8 @@ public object FfiConverterTypeFfiClaim: FfiConverterRustBuffer<FfiClaim> {
     override fun read(buf: ByteBuffer): FfiClaim {
         return FfiClaim(
             FfiConverterSequenceString.read(buf),
-            FfiConverterString.read(buf),
+            FfiConverterTypeFfiClaimValue.read(buf),
+            FfiConverterTypeFfiDisclosure.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
         )
@@ -1861,14 +1943,16 @@ public object FfiConverterTypeFfiClaim: FfiConverterRustBuffer<FfiClaim> {
 
     override fun allocationSize(value: FfiClaim) = (
             FfiConverterSequenceString.allocationSize(value.`path`) +
-            FfiConverterString.allocationSize(value.`value`) +
+            FfiConverterTypeFfiClaimValue.allocationSize(value.`value`) +
+            FfiConverterTypeFfiDisclosure.allocationSize(value.`disclosure`) +
             FfiConverterString.allocationSize(value.`display`) +
             FfiConverterOptionalString.allocationSize(value.`displayValue`)
     )
 
     override fun write(value: FfiClaim, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`path`, buf)
-            FfiConverterString.write(value.`value`, buf)
+            FfiConverterTypeFfiClaimValue.write(value.`value`, buf)
+            FfiConverterTypeFfiDisclosure.write(value.`disclosure`, buf)
             FfiConverterString.write(value.`display`, buf)
             FfiConverterOptionalString.write(value.`displayValue`, buf)
     }
@@ -2037,11 +2121,53 @@ public object FfiConverterTypeFfiCredential: FfiConverterRustBuffer<FfiCredentia
 
 
 /**
+ * TR5 facts established while verifying and registering a credential.
+ */
+data class FfiIssuerFacts (
+    /**
+     * AuthorityKeyIdentifier keyIdentifier bytes from the issuer chain.
+     */
+    var `keyIdentifiers`: List<kotlin.ByteArray>, 
+    /**
+     * Trust-store entries which admitted the issuer.
+     */
+    var `stores`: List<FfiStoreAdmission>
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiIssuerFacts: FfiConverterRustBuffer<FfiIssuerFacts> {
+    override fun read(buf: ByteBuffer): FfiIssuerFacts {
+        return FfiIssuerFacts(
+            FfiConverterSequenceByteArray.read(buf),
+            FfiConverterSequenceTypeFfiStoreAdmission.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiIssuerFacts) = (
+            FfiConverterSequenceByteArray.allocationSize(value.`keyIdentifiers`) +
+            FfiConverterSequenceTypeFfiStoreAdmission.allocationSize(value.`stores`)
+    )
+
+    override fun write(value: FfiIssuerFacts, buf: ByteBuffer) {
+            FfiConverterSequenceByteArray.write(value.`keyIdentifiers`, buf)
+            FfiConverterSequenceTypeFfiStoreAdmission.write(value.`stores`, buf)
+    }
+}
+
+
+
+/**
  * The outcome of matching.
  */
 data class FfiMatchOutcome (
     /**
-     * Per-query candidates, complete and uncapped.
+     * Per-query candidates, complete within the request resource budget.
+     * An over-budget request is unsatisfiable and returns no partial view.
      */
     var `matches`: List<FfiQueryMatch>, 
     /**
@@ -2246,6 +2372,47 @@ public object FfiConverterTypeFfiQueryMatch: FfiConverterRustBuffer<FfiQueryMatc
 
 
 
+/**
+ * One trust-store entry which admitted an issuer at registration.
+ */
+data class FfiStoreAdmission (
+    /**
+     * `etsi_tl` or `openid_federation`.
+     */
+    var `kind`: kotlin.String, 
+    /**
+     * The exact authority value admitted by the wallet.
+     */
+    var `value`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiStoreAdmission: FfiConverterRustBuffer<FfiStoreAdmission> {
+    override fun read(buf: ByteBuffer): FfiStoreAdmission {
+        return FfiStoreAdmission(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiStoreAdmission) = (
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`value`)
+    )
+
+    override fun write(value: FfiStoreAdmission, buf: ByteBuffer) {
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`value`, buf)
+    }
+}
+
+
+
 
 
 /**
@@ -2300,6 +2467,50 @@ sealed class BlobException: kotlin.Exception() {
             get() = "credentialId=${ `credentialId` }"
     }
     
+    /**
+     * A nym_auth claim prohibited by the credential rulebook was supplied.
+     */
+    class ProhibitedClaim(
+        
+        /**
+         * The credential holding the prohibited claim.
+         */
+        val `credentialId`: kotlin.String, 
+        
+        /**
+         * The prohibited claim path.
+         */
+        val `path`: List<kotlin.String>
+        ) : BlobException() {
+        override val message
+            get() = "credentialId=${ `credentialId` }, path=${ `path` }"
+    }
+    
+    /**
+     * A floating-point claim value cannot be represented by JSON.
+     */
+    class InvalidClaimValue(
+        
+        /**
+         * The credential holding the invalid value.
+         */
+        val `credentialId`: kotlin.String
+        ) : BlobException() {
+        override val message
+            get() = "credentialId=${ `credentialId` }"
+    }
+    
+    /**
+     * Two credentials use the same opaque id.
+     */
+    class DuplicateCredentialId(
+        
+        val v1: kotlin.String
+        ) : BlobException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+    
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<BlobException> {
         override fun lift(error_buf: RustBuffer.ByValue): BlobException = FfiConverterTypeBlobError.lift(error_buf)
@@ -2326,6 +2537,16 @@ public object FfiConverterTypeBlobError : FfiConverterRustBuffer<BlobException> 
             3 -> BlobException.UnknownCredential(
                 FfiConverterString.read(buf),
                 )
+            4 -> BlobException.ProhibitedClaim(
+                FfiConverterString.read(buf),
+                FfiConverterSequenceString.read(buf),
+                )
+            5 -> BlobException.InvalidClaimValue(
+                FfiConverterString.read(buf),
+                )
+            6 -> BlobException.DuplicateCredentialId(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -2348,6 +2569,22 @@ public object FfiConverterTypeBlobError : FfiConverterRustBuffer<BlobException> 
                 4UL
                 + FfiConverterString.allocationSize(value.`credentialId`)
             )
+            is BlobException.ProhibitedClaim -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`credentialId`)
+                + FfiConverterSequenceString.allocationSize(value.`path`)
+            )
+            is BlobException.InvalidClaimValue -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`credentialId`)
+            )
+            is BlobException.DuplicateCredentialId -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
         }
     }
 
@@ -2369,10 +2606,230 @@ public object FfiConverterTypeBlobError : FfiConverterRustBuffer<BlobException> 
                 FfiConverterString.write(value.`credentialId`, buf)
                 Unit
             }
+            is BlobException.ProhibitedClaim -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`credentialId`, buf)
+                FfiConverterSequenceString.write(value.`path`, buf)
+                Unit
+            }
+            is BlobException.InvalidClaimValue -> {
+                buf.putInt(5)
+                FfiConverterString.write(value.`credentialId`, buf)
+                Unit
+            }
+            is BlobException.DuplicateCredentialId -> {
+                buf.putInt(6)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 
 }
+
+
+
+/**
+ * A typed claim value. Display formatting never determines its JSON type.
+ */
+sealed class FfiClaimValue {
+    
+    /**
+     * A JSON string, including numeric-looking and boolean-looking text.
+     */
+    data class String(
+        val v1: kotlin.String) : FfiClaimValue() {
+        companion object
+    }
+    
+    /**
+     * A JSON boolean.
+     */
+    data class Boolean(
+        val v1: kotlin.Boolean) : FfiClaimValue() {
+        companion object
+    }
+    
+    /**
+     * A signed JSON integer.
+     */
+    data class Integer(
+        val v1: kotlin.Long) : FfiClaimValue() {
+        companion object
+    }
+    
+    /**
+     * An unsigned JSON integer.
+     */
+    data class Unsigned(
+        val v1: kotlin.ULong) : FfiClaimValue() {
+        companion object
+    }
+    
+    /**
+     * A finite JSON number with a fraction or exponent.
+     */
+    data class Number(
+        val v1: kotlin.Double) : FfiClaimValue() {
+        companion object
+    }
+    
+    /**
+     * JSON null.
+     */
+    object Null : FfiClaimValue()
+    
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiClaimValue : FfiConverterRustBuffer<FfiClaimValue>{
+    override fun read(buf: ByteBuffer): FfiClaimValue {
+        return when(buf.getInt()) {
+            1 -> FfiClaimValue.String(
+                FfiConverterString.read(buf),
+                )
+            2 -> FfiClaimValue.Boolean(
+                FfiConverterBoolean.read(buf),
+                )
+            3 -> FfiClaimValue.Integer(
+                FfiConverterLong.read(buf),
+                )
+            4 -> FfiClaimValue.Unsigned(
+                FfiConverterULong.read(buf),
+                )
+            5 -> FfiClaimValue.Number(
+                FfiConverterDouble.read(buf),
+                )
+            6 -> FfiClaimValue.Null
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: FfiClaimValue) = when(value) {
+        is FfiClaimValue.String -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is FfiClaimValue.Boolean -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is FfiClaimValue.Integer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterLong.allocationSize(value.v1)
+            )
+        }
+        is FfiClaimValue.Unsigned -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.v1)
+            )
+        }
+        is FfiClaimValue.Number -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterDouble.allocationSize(value.v1)
+            )
+        }
+        is FfiClaimValue.Null -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: FfiClaimValue, buf: ByteBuffer) {
+        when(value) {
+            is FfiClaimValue.String -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is FfiClaimValue.Boolean -> {
+                buf.putInt(2)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is FfiClaimValue.Integer -> {
+                buf.putInt(3)
+                FfiConverterLong.write(value.v1, buf)
+                Unit
+            }
+            is FfiClaimValue.Unsigned -> {
+                buf.putInt(4)
+                FfiConverterULong.write(value.v1, buf)
+                Unit
+            }
+            is FfiClaimValue.Number -> {
+                buf.putInt(5)
+                FfiConverterDouble.write(value.v1, buf)
+                Unit
+            }
+            is FfiClaimValue.Null -> {
+                buf.putInt(6)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Authenticated metadata's selective-disclosure policy for one claim.
+ */
+
+enum class FfiDisclosure {
+    
+    /**
+     * The claim may be matched and disclosed.
+     */
+    ALLOWED,
+    /**
+     * VCTM `sd: never`: omit this claim from the OS registration entirely.
+     */
+    NEVER;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiDisclosure: FfiConverterRustBuffer<FfiDisclosure> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiDisclosure.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiDisclosure) = 4UL
+
+    override fun write(value: FfiDisclosure, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -2687,6 +3144,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceByteArray: FfiConverterRustBuffer<List<kotlin.ByteArray>> {
+    override fun read(buf: ByteBuffer): List<kotlin.ByteArray> {
+        val len = buf.getInt()
+        return List<kotlin.ByteArray>(len) {
+            FfiConverterByteArray.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.ByteArray>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterByteArray.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.ByteArray>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterByteArray.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeFfiCapability: FfiConverterRustBuffer<List<FfiCapability>> {
     override fun read(buf: ByteBuffer): List<FfiCapability> {
         val len = buf.getInt()
@@ -2817,6 +3302,34 @@ public object FfiConverterSequenceTypeFfiQueryMatch: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiQueryMatch.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiStoreAdmission: FfiConverterRustBuffer<List<FfiStoreAdmission>> {
+    override fun read(buf: ByteBuffer): List<FfiStoreAdmission> {
+        val len = buf.getInt()
+        return List<FfiStoreAdmission>(len) {
+            FfiConverterTypeFfiStoreAdmission.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiStoreAdmission>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiStoreAdmission.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiStoreAdmission>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiStoreAdmission.write(it, buf)
         }
     }
 }

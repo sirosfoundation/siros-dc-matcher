@@ -159,8 +159,8 @@ fn run(input: &Input<'_>, sets: &mut impl SetSink) {
             .iter()
             .map(|member| {
                 db.credentials
-                    .iter()
-                    .find(|c| c.id == member.credential_id)
+                    .get(member.registration)
+                    .filter(|credential| credential.id == member.credential_id)
                     .map(|credential| (member, credential))
             })
             .collect();
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn run_completes_on_every_path() {
         let blob = golden_blob();
-        // Satisfiable: the golden credential has family_name.
+        // Policy-less legacy claims fail closed without trapping.
         invoke(
             mdl_request("family_name").as_bytes(),
             &blob,

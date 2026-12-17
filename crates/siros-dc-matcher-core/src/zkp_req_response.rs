@@ -51,6 +51,12 @@ pub const ISSUER_KEY_SET_MAX: usize = 8;
 pub const ISSUER_KEY_MAX_BYTES: usize = 4096;
 /// Deepest CBOR nesting the reader accepts.
 pub const CBOR_MAX_DEPTH: usize = 16;
+/// Largest whole `vp_token` JSON input accepted by the response parser.
+pub const VP_TOKEN_MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Most presentations accepted in one query's response array.
+pub const PRESENTATIONS_MAX: usize = 8;
+/// Cumulative CBOR bytes accepted across every presentation in that array.
+pub const PRESENTATIONS_MAX_DECODED_BYTES: usize = 3 * 1024 * 1024;
 
 /// Why a `zkp_req` response was refused.
 ///
@@ -60,6 +66,8 @@ pub const CBOR_MAX_DEPTH: usize = 16;
 pub enum InvalidResponse {
     /// The `vp_token` is not a JSON object.
     ResponseNotParseable,
+    /// The whole JSON input exceeds the aggregate input budget.
+    ResponseTooLarge,
     /// The `vp_token` object has the same member name twice.
     DuplicateMember {
         /// The repeated member name.
@@ -73,6 +81,13 @@ pub enum InvalidResponse {
     PresentationsEmpty,
     /// More than one presentation, but the query does not set `multiple: true`.
     PresentationsMultipleNotAllowed,
+    /// The array exceeds the aggregate presentation-count budget.
+    PresentationsTooMany,
+    /// Decoding this presentation would exceed the aggregate byte budget.
+    PresentationsBytesTooLarge {
+        /// Position in the array.
+        index: usize,
+    },
     /// An array element is not a JSON string.
     PresentationNotString {
         /// Position in the array.
@@ -236,11 +251,14 @@ impl InvalidResponse {
     pub fn code(&self) -> &'static str {
         match self {
             Self::ResponseNotParseable => "response_not_parseable",
+            Self::ResponseTooLarge => "response_too_large",
             Self::DuplicateMember { .. } => "duplicate_member",
             Self::QueryIdMissing => "query_id_missing",
             Self::PresentationsNotArray => "presentations_not_array",
             Self::PresentationsEmpty => "presentations_empty",
             Self::PresentationsMultipleNotAllowed => "presentations_multiple_not_allowed",
+            Self::PresentationsTooMany => "presentations_too_many",
+            Self::PresentationsBytesTooLarge { .. } => "presentations_bytes_too_large",
             Self::PresentationNotString { .. } => "presentation_not_string",
             Self::PresentationNotBase64url { .. } => "presentation_not_base64url",
             Self::CborMalformed { .. } => "cbor_malformed",
@@ -530,6 +548,9 @@ pub fn parse_response(
     plan: &Plan,
     vp_token_json: &str,
 ) -> Result<Vec<Presentation>, InvalidResponse> {
+    if vp_token_json.len() > VP_TOKEN_MAX_BYTES {
+        return Err(InvalidResponse::ResponseTooLarge);
+    }
     let token: Json =
         serde_json::from_str(vp_token_json).map_err(|_| InvalidResponse::ResponseNotParseable)?;
     let Json::Object(token) = token else {
@@ -561,11 +582,20 @@ pub fn parse_response(
     if presentations.len() > 1 && plan.raw.get("multiple") != Some(&Value::Bool(true)) {
         return Err(InvalidResponse::PresentationsMultipleNotAllowed);
     }
-    presentations
-        .iter()
-        .enumerate()
-        .map(|(index, p)| check_presentation(plan, index, p))
-        .collect()
+    if presentations.len() > PRESENTATIONS_MAX {
+        return Err(InvalidResponse::PresentationsTooMany);
+    }
+    let mut decoded_bytes = 0usize;
+    let mut checked = Vec::with_capacity(presentations.len());
+    for (index, presentation) in presentations.iter().enumerate() {
+        checked.push(check_presentation(
+            plan,
+            index,
+            presentation,
+            &mut decoded_bytes,
+        )?);
+    }
+    Ok(checked)
 }
 
 const MEMBERS: [&str; 5] = [
@@ -585,12 +615,18 @@ fn check_presentation(
     plan: &Plan,
     index: usize,
     element: &Json,
+    decoded_bytes: &mut usize,
 ) -> Result<Presentation, InvalidResponse> {
     let Json::Scalar(Value::String(text)) = element else {
         return Err(InvalidResponse::PresentationNotString { index });
     };
     let bytes = base64url::decode_with_limit(text, MAX_PRESENTATION_INPUT)
         .ok_or(InvalidResponse::PresentationNotBase64url { index })?;
+    let cumulative = decoded_bytes
+        .checked_add(bytes.len())
+        .filter(|total| *total <= PRESENTATIONS_MAX_DECODED_BYTES)
+        .ok_or(InvalidResponse::PresentationsBytesTooLarge { index })?;
+    *decoded_bytes = cumulative;
     let item = decode_cbor(&bytes).map_err(|e| match e {
         CborError::Malformed => InvalidResponse::CborMalformed { index },
         CborError::Indefinite => InvalidResponse::CborIndefiniteLength { index },

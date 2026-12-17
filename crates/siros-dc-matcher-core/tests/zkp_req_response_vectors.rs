@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 use siros_dc_matcher_core::zkp_req::plan;
-use siros_dc_matcher_core::zkp_req_response::validate_response;
+use siros_dc_matcher_core::zkp_req_response::{parse_response, validate_response, InvalidResponse};
 
 fn text(vector: &Value, value_key: &str, text_key: &str) -> Option<String> {
     match (vector.get(value_key), vector.get(text_key)) {
@@ -180,4 +180,47 @@ fn genuine_longfellow_sizes_use_the_response_budget() {
     let plan = siros_dc_matcher_core::zkp_req::plan(query, Some(metadata)).unwrap();
     let error = validate_response(&plan, &token).unwrap_err();
     assert_eq!(error.code(), "presentation_not_base64url");
+}
+
+fn genuine_plan_and_encoded(proof_bytes: usize) -> (siros_dc_matcher_core::zkp_req::Plan, String) {
+    let (request, token) = genuine_sized_response(proof_bytes);
+    let (query, metadata) = request.split_once('\n').unwrap();
+    let plan = siros_dc_matcher_core::zkp_req::plan(query, Some(metadata)).unwrap();
+    let token: Value = serde_json::from_str(&token).unwrap();
+    let encoded = token["nym"][0].as_str().unwrap().to_owned();
+    (plan, encoded)
+}
+
+#[test]
+fn aggregate_presentation_count_is_bounded_even_with_multiple_allowed() {
+    let (mut plan, encoded) = genuine_plan_and_encoded(32);
+    plan.raw["multiple"] = json!(true);
+    let token = json!({"nym": vec![encoded; 9]}).to_string();
+    assert!(matches!(
+        parse_response(&plan, &token),
+        Err(InvalidResponse::PresentationsTooMany)
+    ));
+}
+
+#[test]
+fn aggregate_decoded_presentation_bytes_share_one_budget() {
+    let (mut plan, encoded) = genuine_plan_and_encoded(1_400_000);
+    plan.raw["multiple"] = json!(true);
+    // Each encoded item is below the independent 2 MiB cap. Three are below
+    // the whole-JSON cap but above the 3 MiB cumulative decoded-byte budget.
+    let token = json!({"nym": vec![encoded; 3]}).to_string();
+    assert!(matches!(
+        parse_response(&plan, &token),
+        Err(InvalidResponse::PresentationsBytesTooLarge { index: 2 })
+    ));
+}
+
+#[test]
+fn whole_vp_token_json_is_bounded_before_parsing() {
+    let (plan, _) = genuine_plan_and_encoded(32);
+    let token = " ".repeat(8 * 1024 * 1024 + 1);
+    assert!(matches!(
+        parse_response(&plan, &token),
+        Err(InvalidResponse::ResponseTooLarge)
+    ));
 }

@@ -127,5 +127,6 @@ fn invoke(db: &CredentialDatabase, request: Vec<u8>) -> Captured {
 mod credential_reads;
 mod offers;
 mod purpose;
+mod resource_budget;
 mod signed_requests;
 mod zkp_req;

@@ -45,6 +45,7 @@
 )]
 
 pub mod algorithm;
+pub mod budget;
 pub mod decision;
 pub mod projection;
 

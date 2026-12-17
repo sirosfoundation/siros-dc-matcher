@@ -10,7 +10,8 @@ use siros_dc_matcher_core::db::{Claim, Credential, CredentialDatabase, MatchProf
 use siros_dc_matcher_core::fixtures;
 use siros_dc_matcher_ffi::matching::{match_dc_api_request, match_dcql, zkp_req_plan, MatchError};
 use siros_dc_matcher_ffi::{
-    BlobError, FfiAlgorithms, FfiCapability, FfiCredential, SirosBlobBuilder,
+    BlobError, FfiAlgorithms, FfiCapability, FfiClaimValue, FfiCredential, FfiDisclosure,
+    SirosBlobBuilder,
 };
 
 const MDL: &str = "org.iso.18013.5.1.mDL";
@@ -169,9 +170,9 @@ fn malformed_input_is_an_error_not_a_panic() {
 }
 
 /// Two queries, forty credentials each: sixteen hundred combinations against
-/// the offer cap. The per-query view is complete and uncapped; the union of
-/// the capped combinations is genuinely short of it — which is the whole
-/// reason `matches` exists.
+/// the offer cap. Within the resource budget, the per-query view is complete;
+/// the union of the capped combinations is genuinely short of it — which is
+/// the whole reason `matches` exists.
 #[test]
 fn per_query_candidates_are_complete_when_combinations_are_capped() {
     let mut db = fixtures::wallet(Vec::new());
@@ -296,6 +297,15 @@ fn a_non_string_purpose_is_rendered_not_dropped() {
 }
 
 #[test]
+fn oversized_bare_dcql_is_an_error_before_json_parsing() {
+    let query = " ".repeat(1024 * 1024 + 1);
+    assert!(matches!(
+        match_dcql(blob(), query),
+        Err(MatchError::Request { reason }) if reason == "request_size_budget_exceeded"
+    ));
+}
+
+#[test]
 fn a_duplicated_credential_query_id_is_a_request_error() {
     let query = json!({
         "credentials": [
@@ -325,7 +335,8 @@ fn identical_licences(n: usize) -> Vec<u8> {
             icon: None,
             claims: vec![Claim {
                 path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                value: "true".into(),
+                value: serde_json::Value::Bool(true),
+                disclosable: true,
                 display: "Over 18".into(),
                 display_value: Some("Yes".into()),
             }],
@@ -420,9 +431,10 @@ fn nym_blob_with(algorithms: FfiAlgorithms) -> Vec<u8> {
         credential_id: Some(9),
         instance_id: Some(9),
         claims: vec![siros_dc_matcher_ffi::FfiClaim {
-            path: vec![NYM.into(), "birth_date".into()],
-            value: "1990-01-01".into(),
-            display: "Birth date".into(),
+            path: vec![NYM.into(), "age_over_18".into()],
+            value: FfiClaimValue::Boolean(true),
+            disclosure: FfiDisclosure::Allowed,
+            display: "Over 18".into(),
             display_value: None,
         }],
     });
@@ -679,7 +691,8 @@ fn the_registered_algorithms_meet_the_verifiers_lists() {
             instance_id: Some(7),
             claims: vec![siros_dc_matcher_ffi::FfiClaim {
                 path: vec!["org.iso.18013.5.1".into(), "age_over_18".into()],
-                value: "true".into(),
+                value: FfiClaimValue::Boolean(true),
+                disclosure: FfiDisclosure::Allowed,
                 display: "Over 18".into(),
                 display_value: None,
             }],
@@ -718,10 +731,9 @@ fn the_registered_algorithms_meet_the_verifiers_lists() {
     assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-51])));
     assert!(satisfiable(pid_blob(Some(es384.clone())), json!([-35])));
     assert!(!satisfiable(pid_blob(Some(es384)), json!([-9])));
-    // No algorithms registered: the TEMPORARY transition default reads it
-    // as ESP256 on P-256 — an ES256 list matches, an ES384-only one does
-    // not (siros-sdk-kotlin#474, siros-sdk-swift#330).
-    assert!(satisfiable(pid_blob(None), json!([-9])));
+    // No algorithms registered: unknown, so neither an ES256 nor ES384 list
+    // may manufacture a match for the real credential.
+    assert!(!satisfiable(pid_blob(None), json!([-9])));
     assert!(!satisfiable(pid_blob(None), json!([-51])));
     // A partial registration is not defaulted.
     let partial = FfiAlgorithms {
@@ -744,9 +756,8 @@ fn algorithms_for_an_unknown_credential_are_refused() {
 }
 
 /// A mixed pair — a P-384 issuer with a P-256 device key — has no circuit
-/// among the systems in code, so it is offered no proof. Nothing registered
-/// reads as P-256 for both keys (the TEMPORARY transition default); a
-/// partial registration is refused.
+/// among the systems in code, so it is offered no proof. Missing and partial
+/// registrations are unknown and refused too.
 #[test]
 fn zk_eligibility_follows_the_catalog_curves() {
     let mixed = FfiAlgorithms {
@@ -762,7 +773,7 @@ fn zk_eligibility_follows_the_catalog_curves() {
         nym_request(nym_query()),
     )
     .expect("matched");
-    assert!(out.satisfiable);
+    assert!(!out.satisfiable);
     let partial = FfiAlgorithms {
         holder_crv: Some("P-256".into()),
         ..FfiAlgorithms::default()

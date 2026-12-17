@@ -358,21 +358,18 @@ fn the_meta_the_wallet_needs_is_carried() {
     );
 }
 
-/// The version-1 golden blob — the registration that predates the switch —
-/// still matches the claims it always did: version skew degrades the
-/// `zkp_req` date and the pick ids, never the plain matching.
+/// The version-1 golden blob predates explicit disclosure policy. Its claims
+/// cannot be proved disclosable, so version skew fails closed rather than
+/// releasing a VCTM `sd: never` value under an assumed policy.
 #[test]
-fn a_version_one_blob_still_matches_claims() {
+fn a_version_one_blob_cannot_disclose_policy_less_claims() {
     let request = unsigned(unsigned_data(mdl(
         json!([{"path": ["org.iso.18013.5.1", "family_name"]}]),
     )));
     let decision = decided(&golden_v1_blob(), &request);
-    assert!(decision.declined.is_none(), "{:?}", decision.declined);
-    assert_eq!(decision.offers.len(), 1);
-    assert_eq!(
-        decision.offers[0].members[0].credential_id,
-        "urn:siros:credential:1"
-    );
+    assert!(decision.declined.is_some());
+    assert!(decision.offers.is_empty());
+    assert!(decision.queries[0].candidates.is_empty());
 }
 
 /// The negotiation error: no entry named a protocol the engine reads, and
@@ -406,7 +403,8 @@ fn a_registered_protocol_that_will_not_read_is_unreadable() {
     }
 }
 
-/// The per-query view is complete and uncapped, independent of the offers.
+/// Within the resource budget, the per-query view is complete independently
+/// of the more tightly capped offers.
 #[test]
 fn the_per_query_view_is_complete() {
     let blob = wallet(Vec::new()).to_cbor().expect("encoding");

@@ -226,11 +226,10 @@ fn a_mixed_curve_pair_is_offered_no_proof() {
     assert!(captured.sets.is_empty());
 }
 
-/// Nothing registered reads as P-256 for both keys — the TEMPORARY
-/// transition default until both SDKs call `set_algorithms`
-/// (siros-sdk-kotlin#474, siros-sdk-swift#330): the proof is offered.
+/// Missing algorithm and curve metadata stays unknown: the matcher must not
+/// invent P-256 keys and offer a proof the real credential may not support.
 #[test]
-fn an_unregistered_credential_is_offered_the_p256_proof() {
+fn an_unregistered_credential_is_offered_no_proof() {
     let mut db = nym_db();
     let credential = &mut db.credentials[0];
     credential.issuer_alg = None;
@@ -238,5 +237,5 @@ fn an_unregistered_credential_is_offered_the_p256_proof() {
     credential.holder_algs.clear();
     credential.holder_crv = None;
     let captured = invoke(&db, nym_request(nym_query()));
-    assert_eq!(captured.sets, vec![("siros-0".to_string(), 1)]);
+    assert!(captured.is_empty());
 }

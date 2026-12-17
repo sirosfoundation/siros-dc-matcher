@@ -17,6 +17,9 @@ use c8str::C8Str;
 use core::ffi::c_void;
 use core::ptr;
 
+/// Largest host request buffer allocated by the matcher (1 MiB).
+pub const REQUEST_MAX_BYTES: usize = 1024 * 1024;
+
 mod sealed {
     pub trait Sealed {}
 
@@ -119,11 +122,13 @@ pub trait V1: sealed::Sealed {
         let mut size = 0u32;
         // SAFETY: `size` is a live u32 the host writes once.
         unsafe { credman::GetRequestSize(&mut size) };
-        // The request is what the matcher answers, and the host writes all
-        // `size` bytes at once. A length the module cannot allocate leaves
-        // no request to read: past `isize::MAX` the allocation panics, below
-        // it a failed allocation aborts.
-        let mut request = vec![0; size as usize];
+        // Refuse before allocating from a host-reported, verifier-influenced
+        // length. An empty input follows the ordinary no-readable-request path.
+        let size = size as usize;
+        if size > REQUEST_MAX_BYTES {
+            return Vec::new();
+        }
+        let mut request = vec![0; size];
         // SAFETY: the buffer holds the `size` bytes the host writes.
         unsafe { credman::GetRequestBuffer(request.as_mut_ptr().cast::<c_void>()) };
         request
